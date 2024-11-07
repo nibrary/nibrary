@@ -64,6 +64,7 @@ public:
     void        minDataSupport(double minDataSupport);
     void        dataSupportExponent(double dataSupportExponent);
     void        ignoreWeakLinks(double weakLinkThresh);
+    void        superpeaks(std::string peaks_fname);
 
     // Sampling options
     void        maxEstInterval(int maxEstInterval);

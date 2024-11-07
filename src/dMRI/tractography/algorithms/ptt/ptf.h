@@ -71,6 +71,7 @@ private:
     float *PP; // Propagator
     
     void   getARandomFrame(float* _dir);
+    float  calcLocalDataSupport(float* _p, float* _dir);
     float  calcDataSupport();
     void   prepPropagator(float t);
     

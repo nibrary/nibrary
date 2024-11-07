@@ -88,7 +88,6 @@ bool Trekker::pathway_skipSeed (bool q)                     {return TRACKER::pw.
 // bool Trekker::pathway_noEdgeSeed (bool q)                   {return TRACKER::pw.noEdgeSeed(q);}
 
 
-
 // Tracking options
 void Trekker::algorithm_clear() {
      switch (TRACKER::algorithm) {
@@ -226,6 +225,18 @@ void Trekker::ignoreWeakLinks(double weakLinkThresh) {
     switch (TRACKER::algorithm) {
         case PTT:
             TRACKER::params_ptt.weakLinkThresh = weakLinkThresh;
+            TRACKER::params_ptt.needsUpdate();
+            break;
+
+        default:
+            break;
+    }
+}
+
+void Trekker::superpeaks(std::string peaks_fname) {
+    switch (TRACKER::algorithm) {
+        case PTT:
+            TRACKER::params_ptt.img_peaks_path = peaks_fname;
             TRACKER::params_ptt.needsUpdate();
             break;
 

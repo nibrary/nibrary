@@ -46,7 +46,7 @@ public:
 	std::string           	 	fod_sphere_path{""};
 	bool 						fodIsSym{true};
 	bool 						fodDiscretization{true};
-	std::string           	    orderOfDirectionsTextInput{""};	
+	std::string           	    orderOfDirectionsTextInput{""};
 	
 	// Tracking options
 	float                		stepSize{NAN};
@@ -70,14 +70,20 @@ public:
     float               		probeLength{NAN};
 	float                		probeQuality{NAN};
 
+	// Superpeak options
+	std::string           	    img_peaks_path{""};
+
 	// Output options
 	bool 					 	saveFrame{false};
 	float                       outputStep{NAN};
 
 	// Derived parameters
 	FOD_Image*           	 	img_FOD{NULL};
+	Image<float>*      	 	    img_peaks{NULL};
+	Image<bool>*      	 	    img_peaks_mask{NULL};
 	float                		maxCurvature{NAN};
 	bool                 		checkWeakLinks{false};
+	bool                        usePeaks{false};
 	float 				 		modMinDataSupport{NAN};
 
 	int 								cdfVertCnt;

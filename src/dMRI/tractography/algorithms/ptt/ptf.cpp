@@ -91,6 +91,17 @@ void PTF::print() {
     std::cout << "initPosteriorMax: " << initPosteriorMax << std::endl;
 }
 
+float PTF::calcLocalDataSupport(float* _p, float* _dir) {
+
+    if ((TRACKER::params_ptt.usePeaks) && ((*TRACKER::params_ptt.img_peaks_mask)(_p)>0)){
+        float peak[3];
+        (*TRACKER::params_ptt.img_peaks)(_p,peak);
+        return std::fabs(dot(peak,_dir));
+    }
+
+    return TRACKER::params_ptt.img_FOD->getFODamp(_p,_dir);
+
+}
 
 float PTF::calcDataSupport() {
     
@@ -103,7 +114,7 @@ float PTF::calcDataSupport() {
     prepPropagator(probeStepSize);
 
     if (isnan(firstVal)) {
-        firstVal = TRACKER::params_ptt.img_FOD->getFODamp(p,F[0]);
+        firstVal = calcLocalDataSupport(p,F[0]);
     }
 
     // Copy initial _p and _F    
@@ -145,7 +156,7 @@ float PTF::calcDataSupport() {
             
             if (TRACKER::params_ptt.probeCount==1) {
                 
-                float val = TRACKER::params_ptt.img_FOD->getFODamp(_p,_T);
+                float val = calcLocalDataSupport(_p,_T);
                 
                 if ((TRACKER::params_ptt.checkWeakLinks==true) && (val < TRACKER::params_ptt.weakLinkThresh)) {
                     likelihood  = 0;
@@ -175,7 +186,7 @@ float PTF::calcDataSupport() {
                         pp[i] = _p[i] + _N1[i]*TRACKER::params_ptt.probeRadius*std::cos(c*angularSeparation) + _N2[i]*TRACKER::params_ptt.probeRadius*std::sin(c*angularSeparation);
                     }
                     
-                    float val = TRACKER::params_ptt.img_FOD->getFODamp(pp,_T);
+                    float val = calcLocalDataSupport(pp,_T);
                     
                     if ((TRACKER::params_ptt.checkWeakLinks==true) && (val < TRACKER::params_ptt.weakLinkThresh)) {
                         likelihood    = 0;
@@ -220,7 +231,7 @@ float PTF::calcDataSupport() {
             
             if (TRACKER::params_ptt.probeCount==1) {
                 
-                float link = (TRACKER::params_ptt.img_FOD->getFODamp(_p,Tb) + TRACKER::params_ptt.img_FOD->getFODamp(pn,Te))/float(2.0);
+                float link = (calcLocalDataSupport(_p,Tb) + calcLocalDataSupport(pn,Te))/float(2.0);
                 
                 if ((TRACKER::params_ptt.checkWeakLinks==true) && (link < TRACKER::params_ptt.weakLinkThresh)) {
                     likelihood  = 0;
@@ -247,7 +258,7 @@ float PTF::calcDataSupport() {
                         Te[i]  = -Tb[i];
                     }
                     
-                    float link = (TRACKER::params_ptt.img_FOD->getFODamp(pp,Tb) + TRACKER::params_ptt.img_FOD->getFODamp(ppn,Te))/float(2.0);
+                    float link = (calcLocalDataSupport(pp,Tb) + calcLocalDataSupport(ppn,Te))/float(2.0);
                     
                     if ((TRACKER::params_ptt.checkWeakLinks==true) && (link < TRACKER::params_ptt.weakLinkThresh)) {
                         likelihood  = 0;
@@ -303,7 +314,7 @@ float PTF::getInitCandidate(float *initDir) {
         likelihood = 0.0;
         
         if (TRACKER::params_ptt.probeCount==1) {
-            likelihood = TRACKER::params_ptt.img_FOD->getFODamp(p,F[0]);
+            likelihood = calcLocalDataSupport(p,F[0]);
         } else {
             
             for (float c=0; c<TRACKER::params_ptt.probeCount; c++) {
@@ -314,7 +325,7 @@ float PTF::getInitCandidate(float *initDir) {
                     pp[i] = p[i] + F[1][i]*TRACKER::params_ptt.probeRadius*std::cos(c*angularSeparation) + F[2][i]*TRACKER::params_ptt.probeRadius*std::sin(c*angularSeparation);
                 }
                 
-                float val = TRACKER::params_ptt.img_FOD->getFODamp(pp,F[0]);
+                float val = calcLocalDataSupport(pp,F[0]);
                 
                 if ((TRACKER::params_ptt.checkWeakLinks==true) && (val < TRACKER::params_ptt.weakLinkThresh)) {
                     likelihood  = 0;

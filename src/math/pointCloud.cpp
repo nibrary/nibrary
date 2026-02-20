@@ -1,13 +1,18 @@
 #include "base/multithreader.h"
 #include "pointCloud.h"
 #include "base/verbose.h"
+#include "math/randomThings.h"
 #include "nanoflann/nanoflann.hpp"
 #include <cstddef>
 #include <limits>
 #include <algorithm>
+#include <mutex>
+#include <string>
 #include <tuple>
 #include <algorithm>
 #include <random>
+#include <fstream>
+#include <unordered_map>
 
 using namespace NIBR;
 
@@ -349,4 +354,725 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
         pImpl->kdtree->buildIndex();
     }
     
+}
+
+
+Eigen::MatrixXf NIBR::LatentTransformer::load_bin(const std::string& path, int rows, int realSize, int cols){
+
+    if (realSize > cols)
+        throw std::invalid_argument("finDim cannot be larger than fileDim");
+
+    std::ifstream file(path, std::ios::binary);
+    if (!file)
+        throw std::runtime_error("Failed to open " + path);
+
+    
+
+    std::vector<float> full_buffer(rows * cols);
+    file.read(reinterpret_cast<char*>(full_buffer.data()),
+            rows * cols * sizeof(float));
+
+    std::vector<float> sliced_buffer;
+    sliced_buffer.reserve((rows * realSize));
+    for(int i = 0; i < rows * cols; i += cols) {
+        for (int j = 0; j < realSize; ++j)
+            sliced_buffer.push_back(full_buffer[i + j]);
+    }
+
+    Eigen::MatrixXf mat(rows, realSize);
+    for (int r = 0; r < rows; ++r)
+        for (int c = 0; c < realSize; ++c)
+            mat(r, c) = sliced_buffer[r * realSize + c];
+
+    return mat;
+}
+
+NIBR::LatentTransformer::LatentTransformer(std::string l1_fname, std::string l2_fname, size_t _streamlineAmount, size_t _fileDim, size_t _finDim){
+    this->l1 = this->load_bin(l1_fname, _streamlineAmount, _finDim, _fileDim);
+    this->l2 = this->load_bin(l2_fname, _streamlineAmount, _finDim, _fileDim);
+    this->fileDim = _fileDim;
+    this->streamlineAmount = _streamlineAmount;
+    this->finDim = _finDim;
+}
+
+NIBR::LatentTransformer::~LatentTransformer(){
+
+}
+
+Eigen::MatrixXf NIBR::LatentTransformer::solve_affine() {
+    Eigen::MatrixXf Z1_aug(this->streamlineAmount, this->finDim + 1);
+    Z1_aug.leftCols(this->finDim) = this->l1;
+    Z1_aug.col(this->finDim).setOnes();
+
+    Eigen::MatrixXf X =
+        Z1_aug.colPivHouseholderQr().solve(this->l2);
+
+    Eigen::MatrixXf A = X.topRows(this->finDim).transpose(); // 16x16
+    Eigen::VectorXf b = X.row(this->finDim);                 // 16
+
+    Eigen::MatrixXf T = Eigen::MatrixXf::Identity(this->finDim + 1, this->finDim + 1);
+    T.topLeftCorner(this->finDim, this->finDim) = A;
+    T.topRightCorner(this->finDim, 1) = b;
+
+    std::cout << "Affine latent transform (" << T.rows() << "x" << T.cols() << ") :\n";
+    std::cout << T << std::endl;
+
+    Eigen::MatrixXf l2_pred = this->l1 * A.transpose();
+    l2_pred.rowwise() += b.transpose();
+
+    float rmse = std::sqrt((l2_pred - this->l2).array().square().mean());
+    std::cout << "error: " << rmse << std::endl;
+
+    Eigen::VectorXf z1 = this->l1.row(0);
+    Eigen::VectorXf z2 = this->l2.row(0);
+
+    Eigen::VectorXf z2_pred = A * z1 + b;
+
+    std::cout << "\nSample " << 0 << "\n";
+    std::cout << "z1 (before transform):\n\t"
+              << z1.transpose() << "\n\n";
+
+    std::cout << "A*z1 + b (after transform):\n\t"
+              << z2_pred.transpose() << "\n\n";
+
+    std::cout << "z2 (should be):\n\t"
+              << z2.transpose() << "\n\n";
+
+    std::cout << "difference (pred - target):\n"
+              << (z2_pred - z2).transpose() << "\n";
+
+
+    return T;
+}
+
+Eigen::MatrixXf NIBR::LatentTransformer::solve_rigid(Eigen::MatrixXf l1, Eigen::MatrixXf l2, size_t finDim, Eigen::MatrixXf &save_R, Eigen::VectorXf &save_b) {
+    Eigen::VectorXf mu1 = l1.colwise().mean();
+    Eigen::VectorXf mu2 = l2.colwise().mean();
+
+    Eigen::MatrixXf X1 = l1.rowwise() - mu1.transpose();
+    Eigen::MatrixXf X2 = l2.rowwise() - mu2.transpose();
+
+    Eigen::MatrixXf H = X1.transpose() * X2;
+
+    Eigen::JacobiSVD<Eigen::MatrixXf> svd(H, Eigen::ComputeFullU | Eigen::ComputeFullV);
+
+    Eigen::MatrixXf U = svd.matrixU();
+    Eigen::MatrixXf V = svd.matrixV();
+
+    Eigen::MatrixXf R = V * U.transpose();
+
+    save_R = R;
+
+    if (R.determinant() < 0)
+    {
+        V.col(finDim - 1) *= -1;
+        R = V * U.transpose();
+    }
+
+    Eigen::VectorXf b = mu2 - R * mu1;
+
+    save_b = b;
+
+    Eigen::MatrixXf T = Eigen::MatrixXf::Identity(finDim + 1, finDim + 1);
+    T.topLeftCorner(finDim, finDim) = R;
+    T.topRightCorner(finDim, 1) = b;
+
+    //std::cout << "Rigid latent transform (" << T.rows() << "x" << T.cols() << ") :\n";
+    //std::cout << T << std::endl;
+
+    return T;
+}
+
+Eigen::MatrixXf NIBR::LatentTransformer::solve_rigid() {
+    Eigen::VectorXf mu1 = this->l1.colwise().mean();
+    Eigen::VectorXf mu2 = this->l2.colwise().mean();
+
+    Eigen::MatrixXf X1 = this->l1.rowwise() - mu1.transpose();
+    Eigen::MatrixXf X2 = this->l2.rowwise() - mu2.transpose();
+
+    Eigen::MatrixXf H = X1.transpose() * X2;
+
+    Eigen::JacobiSVD<Eigen::MatrixXf> svd(H, Eigen::ComputeFullU | Eigen::ComputeFullV);
+
+    Eigen::MatrixXf U = svd.matrixU();
+    Eigen::MatrixXf V = svd.matrixV();
+
+    Eigen::MatrixXf R = V * U.transpose();
+
+    if (R.determinant() < 0)
+    {
+        V.col(this->finDim - 1) *= -1;
+        R = V * U.transpose();
+    }
+
+    Eigen::VectorXf b = mu2 - R * mu1;
+
+    Eigen::MatrixXf T = Eigen::MatrixXf::Identity(this->finDim + 1, this->finDim + 1);
+    T.topLeftCorner(this->finDim, this->finDim) = R;
+    T.topRightCorner(this->finDim, 1) = b;
+
+    std::cout << "Rigid latent transform (" << T.rows() << "x" << T.cols() << ") :\n";
+    std::cout << T << std::endl;
+
+    Eigen::MatrixXf l2_pred = this->l1 * R.transpose();
+    l2_pred.rowwise() += b.transpose();
+
+    float rmse = std::sqrt((l2_pred - this->l2).array().square().mean());
+    std::cout << "error: " << rmse << std::endl;
+
+    Eigen::VectorXf z1 = this->l1.row(0);
+    Eigen::VectorXf z2 = this->l2.row(0);
+
+    Eigen::VectorXf z2_pred = R * z1 + b;
+
+    std::cout << "\nSample " << 0 << "\n";
+    std::cout << "z1 (before transform):\n\t"
+              << z1.transpose() << "\n\n";
+
+    std::cout << "A*z1 + b (after transform):\n\t"
+              << z2_pred.transpose() << "\n\n";
+
+    std::cout << "z2 (should be):\n\t"
+              << z2.transpose() << "\n\n";
+
+    std::cout << "difference (pred - target):\n"
+              << (z2_pred - z2).transpose() << "\n";
+
+    return T;
+}
+
+void NIBR::LatentTransformer::shuffle_l2() {
+    std::vector<int> indices(this->l2.rows());
+    std::iota(indices.begin(), indices.end(), 0);
+
+    std::mt19937 gen(123);
+    std::shuffle(indices.begin(), indices.end(), gen);
+
+    Eigen::MatrixXf shuffled(this->l2.rows(), this->finDim);
+    for (int i = 0; i < this->l2.rows(); ++i)
+        shuffled.row(i) = this->l2.row(indices[i]);
+
+    this->l2 = std::move(shuffled);
+}
+
+
+std::vector<int> randomIndices(int maxSize, int k) {
+    static std::mt19937 rng{std::random_device{}()};
+    std::unordered_set<int> chosen;
+    std::uniform_int_distribution<int> dist(0, maxSize - 1);
+
+    while ((int)chosen.size() < k)
+        chosen.insert(dist(rng));
+
+    return std::vector<int>(chosen.begin(), chosen.end());
+}
+
+
+void LatentTransformer::buildKDtrees()
+{
+    adaptor_l1 = std::make_unique<EigenMatrixNanoflannAdaptor>(l1);
+    adaptor_l2 = std::make_unique<EigenMatrixNanoflannAdaptor>(l2);
+
+    index_l1 = std::make_unique<KDTree>(
+        l1.cols(), *adaptor_l1,
+        nanoflann::KDTreeSingleIndexAdaptorParams(10));
+    index_l1->buildIndex();
+
+    index_l2 = std::make_unique<KDTree>(
+        l2.cols(), *adaptor_l2,
+        nanoflann::KDTreeSingleIndexAdaptorParams(10));
+    index_l2->buildIndex();
+}
+
+void LatentTransformer::update_l1_tree() {
+    adaptor_l1 = std::make_unique<EigenMatrixNanoflannAdaptor>(l1);
+    index_l1 = std::make_unique<KDTree>(
+        l1.cols(),
+        *adaptor_l1,
+        nanoflann::KDTreeSingleIndexAdaptorParams(10)
+    );
+    index_l1->buildIndex();
+}
+
+
+std::vector<float>
+LatentTransformer::getkNN_l1(int k, int i) const
+{
+    std::vector<size_t> indices(k + 1);
+    std::vector<float> dists(k + 1);
+
+    nanoflann::KNNResultSet<float> resultSet(k + 1);
+    resultSet.init(indices.data(), dists.data());
+
+    Eigen::VectorXf query = l1.row(i);
+    index_l1->findNeighbors(
+        resultSet,
+        query.data(),
+        nanoflann::SearchParameters());
+
+    std::vector<float> result;
+    result.reserve(k);
+
+    for (int j = 0; j < k + 1; ++j)
+    {
+        if (indices[j] != static_cast<size_t>(i))
+            result.push_back(dists[j]);
+
+        if (result.size() == static_cast<size_t>(k))
+            break;
+    }
+
+    return result;
+}
+
+std::vector<float>
+LatentTransformer::getkNN_l2(int k, int i) const
+{
+    std::vector<size_t> indices(k + 1);
+    std::vector<float> dists(k + 1);
+
+    nanoflann::KNNResultSet<float> resultSet(k + 1);
+    resultSet.init(indices.data(), dists.data());
+
+    Eigen::VectorXf query = l2.row(i);
+    index_l2->findNeighbors(
+        resultSet,
+        query.data(),
+        nanoflann::SearchParameters());
+
+    std::vector<float> result;
+    result.reserve(k);
+
+    for (int j = 0; j < k + 1; ++j)
+    {
+        if (indices[j] != static_cast<size_t>(i))
+            result.push_back(dists[j]);
+
+        if (result.size() == static_cast<size_t>(k))
+            break;
+    }
+
+    return result;
+}
+
+std::vector<float> NIBR::LatentTransformer::getkNN(int k, int i, const Eigen::MatrixXf &input) {
+    std::vector<float> nearestDistances(k, std::numeric_limits<float>::max());
+    Eigen::VectorXf thisLine = input.row(i);
+
+    for(int j = 0; j < input.rows(); ++j) {
+        if(i == j)
+            continue;
+        float thisDist = (thisLine - input.row(j).transpose()).squaredNorm();
+        auto biggest = std::max_element(nearestDistances.begin(), nearestDistances.end());
+        if(thisDist < *biggest) {
+            size_t biggestIdx = std::distance(nearestDistances.begin(), biggest);
+            nearestDistances[biggestIdx] = thisDist;
+        }
+    }
+
+    std::sort(nearestDistances.begin(), nearestDistances.end());
+
+    return nearestDistances;
+}
+
+void NIBR::LatentTransformer::getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, Eigen::MatrixXf R_total, Eigen::VectorXf b_total, int k)
+{
+
+    NIBR::RandomDoer rng;
+
+    l1_sample.resize(sampleAmount, thisFinDim);
+    l2_sample.resize(sampleAmount, thisFinDim);
+
+    std::vector<int> idx1 = randomIndices(l1.rows(), sampleAmount);
+
+    for (int i = 0; i < sampleAmount; ++i)
+    {
+        int i1 = idx1[i];
+        int bestIdx = -1;
+        float bestDist = std::numeric_limits<float>::max();
+        std::vector<float> knn_neighbors_l1;
+        if(this->usePrecomputedKNN)
+            knn_neighbors_l1 = this->l1_knn[i1];
+        else
+            knn_neighbors_l1 = getkNN(k, i1, this->l1);
+        l1_sample.row(i) = l1.row(i1);
+
+        if(this->usePrecomputedKNN){
+            for(size_t i = 0; i < l2.rows(); ++i) {
+                std::vector<float> knn_neighbors_l2 = this->l2_knn[i];
+                float sum = 0.0f;
+                for (int h = 0; h < k; ++h) {
+                    float diff = knn_neighbors_l1[h] - knn_neighbors_l2[h];
+                    sum += diff * diff;
+                }
+                if(sum < bestDist) {
+                    bestDist = sum;
+                    bestIdx = i;
+                }
+            }
+        } else {
+            for(size_t i = 0; i < l2.rows(); ++i) {
+                std::vector<float> knn_neighbors_l2 = getkNN(k, i, this->l2);
+                float sum = 0.0f;
+                for (int h = 0; h < k; ++h) {
+                    float diff = knn_neighbors_l1[h] - knn_neighbors_l2[h];
+                    sum += diff * diff;
+                }
+                if(sum < bestDist) {
+                    bestDist = sum;
+                    bestIdx = i;
+                }
+            
+            }
+        }
+        l2_sample.row(i) = l2.row(bestIdx);
+    }
+}
+
+std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::matchStreamlines(std::vector<std::vector<float>> transformVector, std::vector<size_t> indicesToGet) {
+
+    auto matrix = vectorToEigenMatrix(transformVector);
+
+    assert(matrix.rows() == finDim+1 && matrix.cols() == finDim+1);
+
+    Eigen::MatrixXf R_total = matrix.block(0,0,finDim,finDim);
+    Eigen::VectorXf b_total = matrix.block(0,finDim, finDim, 1);
+
+    size_t amountToMatch = indicesToGet.size();
+
+    std::vector<int> bestIdxs(amountToMatch, -1);
+    std::vector<float> bestDists(amountToMatch, std::numeric_limits<float>::max());
+
+    for(size_t i = 0; i < amountToMatch; ++i) {
+            size_t real_i = indicesToGet[i];
+            Eigen::VectorXf y = R_total * this->l1.row(real_i).transpose() + b_total;
+            float bestDist = std::numeric_limits<float>::max();
+            int bestIdx = -1;
+            for (int j = 0; j < this->l2.rows(); ++j)
+            {
+                float thisDist = (y - this->l2.row(j).transpose()).squaredNorm();
+                if(thisDist < bestDist) {
+                    bestDist = thisDist;
+                    bestIdx = j;
+                }
+            }
+            bestIdxs[i] = bestIdx;
+            bestDists[i] = bestDist;
+        }
+
+    return {bestIdxs, bestDists, true};
+}
+
+std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::matchStreamlines(std::vector<std::vector<float>> transformVector) {
+
+    auto matrix = vectorToEigenMatrix(transformVector);
+
+    assert(matrix.rows() == finDim+1 && matrix.cols() == finDim+1);
+
+    Eigen::MatrixXf R_total = matrix.block(0,0,finDim,finDim);
+    Eigen::VectorXf b_total = matrix.block(0,finDim, finDim, 1);
+
+    std::vector<int> thisIdx(this->streamlineAmount, -1);
+    std::vector<float> thisDist(this->streamlineAmount, std::numeric_limits<float>::max());
+
+    for(int i = 0; i < this->l1.rows(); ++i) {
+            Eigen::VectorXf y = R_total * this->l1.row(i).transpose() + b_total;
+            float bestDist = std::numeric_limits<float>::max();
+            int bestIdx = -1;
+            for (int j = 0; j < this->l2.rows(); ++j)
+            {
+                float thisDist = (y - this->l2.row(j).transpose()).squaredNorm();
+                if(thisDist < bestDist) {
+                    bestDist = thisDist;
+                    bestIdx = j;
+                }
+            }
+            thisIdx[i] = bestIdx;
+            thisDist[i] = bestDist;
+        }
+
+    return {thisIdx, thisDist, true};
+}
+
+std::vector<std::vector<float>> NIBR::LatentTransformer::loadTransformFromFile(std::string fileName, size_t size) {
+    std::vector<std::vector<float>> matrix(size, std::vector<float>(size));
+    std::ifstream file(fileName, std::ios::binary);
+
+    if (!file) {
+        throw std::runtime_error("Could not open file");
+    }
+
+    for (size_t i = 0; i < size; ++i) {
+        file.read(reinterpret_cast<char*>(matrix[i].data()),
+                  size * sizeof(float));
+    }
+
+    std::cout << "loaded transform from file" << std::endl;
+    return matrix;
+}
+
+
+std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::matchStreamlines(matchStreamlineOpts opts) {
+
+
+    float thresh_ = opts.thresh;
+    int icpIters = opts.icpIters;
+    int maxIters = opts.maxIters;
+    int sampleAmount = opts.sampleAmount;
+    int stopIterStreak = opts.stopIterStreak;
+    int kNN_k = opts.knnk;
+    bool skipWorseICP = opts.skipWorseICP;
+
+    size_t bestICP = 0;
+
+
+    float avgNorm = 0.0f;
+    for (int i = 0; i < this->l1.rows(); ++i)
+        avgNorm += this->l1.row(i).squaredNorm();
+    avgNorm /= this->l1.rows();
+
+    std::cout << "avgnorm: " << avgNorm << std::endl;
+
+    float thresh = thresh_ * avgNorm;
+
+    size_t thisFinDim = this->finDim;
+
+    std::vector<int> thisIdx(this->streamlineAmount, -1);
+    std::vector<float> thisDist(this->streamlineAmount, std::numeric_limits<float>::max());
+    Eigen::MatrixXf backUpL1 = this->l1;
+    
+
+    Eigen::MatrixXf R_total = Eigen::MatrixXf::Identity(finDim, finDim);
+    Eigen::VectorXf b_total = Eigen::VectorXf::Zero(finDim);
+
+    std::vector<float> bestDistSums;
+    std::vector<float> bestDistSumsMatchesOnly;
+    std::vector<bool>  bestDistIsBest;
+    bool foundAtleastOne = false;
+    bool totalFoundAtLeastOne = false;
+
+    std::vector<float>  bestDistSumsMT(maxIters, 0.0);
+    std::vector<float>  bestDistSumsMatchesOnlyMT(maxIters, 0.0);
+    std::vector<int> bestDistIsBestMT(maxIters, 0);
+
+    int icp_iter = 0;
+
+    do {
+
+        size_t currentBestICP = 0;
+
+        std::cout << "r total: " << R_total << std::endl;
+        std::cout << "b total: " << b_total << std::endl;
+
+        disp(MSG_INFO, ("Starting ICP iteration " + std::to_string(icp_iter)).c_str());
+        if(icp_iter > 0 && foundAtleastOne) {
+            disp(MSG_INFO, ("Updating KD-Tree"));
+
+            Eigen::MatrixXf l1_transformed = (l1 * R_total.transpose()).rowwise() + b_total.transpose();
+            l1 = l1_transformed.eval();
+            update_l1_tree();
+            std::vector<std::vector<float>> l1_all_knn;
+            for(size_t i = 0; i < streamlineAmount; ++i) {
+                auto l1_knn = getkNN_l1(kNN_k, i);
+                l1_all_knn.push_back(l1_knn);
+            }
+            l1_knn = l1_all_knn;
+
+            R_total = Eigen::MatrixXf::Identity(finDim, finDim);
+            b_total = Eigen::VectorXf::Zero(finDim);
+            foundAtleastOne = false;
+
+        }
+
+        int currentStreak = 0;
+
+        std::mutex streakMutex;
+
+        std::vector<size_t> bestInliersMT(MT::MAXNUMBEROFTHREADS(), 0);
+        std::vector<Eigen::MatrixXf> best_RMT(MT::MAXNUMBEROFTHREADS());
+        std::vector<Eigen::VectorXf> best_bMT(MT::MAXNUMBEROFTHREADS());
+
+        auto ransac_run = [&](const NIBR::MT::TASK& task)->void{ 
+
+            Eigen::MatrixXf l1_sample;
+            Eigen::MatrixXf l2_sample;
+            this->getSample(sampleAmount, thisFinDim, l1_sample, l2_sample, R_total, b_total, kNN_k);
+            Eigen::MatrixXf save_R;
+            Eigen::VectorXf save_b;
+
+            auto guessTransform = this->solve_rigid(l1_sample, l2_sample, thisFinDim, save_R, save_b);
+            size_t inliers = 0;
+
+            float bestDistSum = 0.0f;
+            float bestDistSumMatchesOnly = 0.0f;
+
+            for(int i = 0; i < this->l1.rows(); ++i) {
+                Eigen::VectorXf y = save_R * (R_total * this->l1.row(i).transpose() + b_total) + save_b;
+                float bestDist = std::numeric_limits<float>::max();
+
+                for (int j = 0; j < this->l2.rows(); ++j)
+                {
+                    float thisDist = (y - this->l2.row(j).transpose()).squaredNorm();
+                    bestDist = std::min(bestDist, thisDist);
+                }
+
+                if (bestDist < thresh) {
+                    inliers++;
+                    bestDistSumMatchesOnly += bestDist;
+                }
+                bestDistSum += bestDist;
+                    
+            }
+
+            if (inliers > bestInliersMT[task.threadId]) {
+                disp(MSG_INFO, ("Found new best " + std::to_string(inliers)).c_str());
+                bestInliersMT[task.threadId] = inliers;
+                best_RMT[task.threadId] = save_R.eval();
+                best_bMT[task.threadId] = save_b.eval();
+                bestDistIsBestMT[task.no] = true;
+                const std::lock_guard<std::mutex> lock(streakMutex);
+                currentStreak = 0;
+                foundAtleastOne = true;
+                totalFoundAtLeastOne = true;
+                currentBestICP = currentBestICP <= inliers ? inliers : currentBestICP;
+            } else {
+                const std::lock_guard<std::mutex> lock(streakMutex);
+                currentStreak++;
+            }
+            int inliers1 = inliers == 0 ? 1 : inliers;
+            bestDistSumsMT[task.no] = (bestDistSum/this->l1.rows());
+            bestDistSumsMatchesOnlyMT[task.no] = (bestDistSumMatchesOnly/inliers1);
+        };
+        NIBR::MT::MTRUN(static_cast<size_t>(maxIters), "ransac loop", ransac_run);
+        if(foundAtleastOne && !skipWorseICP) {
+            auto biggestIndex = std::distance(bestInliersMT.begin(), std::max_element(bestInliersMT.begin(), bestInliersMT.end()));
+            R_total = best_RMT[biggestIndex] * R_total;
+            b_total = best_RMT[biggestIndex] * b_total + best_bMT[biggestIndex];
+        } else if (foundAtleastOne && skipWorseICP && bestICP <= currentBestICP) {
+            std::cout << "currentBestICP >= bestICP" << std::endl;
+            std::cout << currentBestICP << " >= " << bestICP << std::endl;
+            auto biggestIndex = std::distance(bestInliersMT.begin(), std::max_element(bestInliersMT.begin(), bestInliersMT.end()));
+            R_total = best_RMT[biggestIndex] * R_total;
+            b_total = best_RMT[biggestIndex] * b_total + best_bMT[biggestIndex];
+        } else if (foundAtleastOne && skipWorseICP && bestICP > currentBestICP) {
+            std::cout << "Found inliers but worseICP" << std::endl;
+            std::cout << "currentBestICP >= bestICP not true" << std::endl;
+            std::cout << currentBestICP << " >= " << bestICP << " not true"<< std::endl;
+        }
+
+        bestICP = bestICP <= currentBestICP ? currentBestICP : bestICP;
+        ++icp_iter;
+    } while ( icp_iter < icpIters);
+
+
+    std::string errorFileName = "error_" + std::to_string(maxIters) + "_" + std::to_string(kNN_k) + "_" + std::to_string(thresh_) + ".txt";
+    std::ofstream out_error(errorFileName);
+    if (!out_error) {
+        disp(MSG_ERROR, "Error opening txt file for writing");
+    } else {
+        for (size_t i = 0; i < bestDistSumsMT.size(); ++i) {
+            out_error << "loop " << i << '\n' 
+            << "match: " << bestDistSumsMatchesOnlyMT[i] << '\n' 
+            << "total: " << bestDistSumsMT[i] << '\n'
+            << "is best: " << (bestDistIsBestMT[i] ? "true" : "false") << "\n\n";
+        }
+    }
+    
+
+    if(totalFoundAtLeastOne){
+        disp(MSG_INFO, "Atleast one transformation found. Assuming it's the best one.");
+
+        if(opts.outputTransform != "") {
+            NIBR::disp(MSG_INFO, "Writing transformation matrix to disk");
+            Eigen::MatrixXf T = Eigen::MatrixXf::Identity(this->finDim + 1, this->finDim + 1);
+            T.topLeftCorner(this->finDim, this->finDim) = R_total;
+            T.topRightCorner(this->finDim, 1) = b_total;
+            auto transformVector = this->eigenMatrixToVector(T);
+            std::ofstream ofs(opts.outputTransform, std::ios::binary);
+            if (!ofs) {
+                disp(MSG_ERROR, "Failed to open output file for writing the transformation matrix.");
+                
+            } else {
+                for (const auto& vec : transformVector) {
+                        ofs.write(reinterpret_cast<const char*>(vec.data()), vec.size() * sizeof(float));
+                    }
+                ofs.close();
+                disp(MSG_INFO, "Writing transformation matrix finished succesfully.");
+            }
+        }
+
+        size_t inliers = 0;
+        for(int i = 0; i < this->l1.rows(); ++i) {
+            Eigen::VectorXf y = R_total * this->l1.row(i).transpose() + b_total;
+            float bestDist = std::numeric_limits<float>::max();
+            int bestIdx = -1;
+            for (int j = 0; j < this->l2.rows(); ++j)
+            {
+                float thisDist = (y - this->l2.row(j).transpose()).squaredNorm();
+                if(thisDist < bestDist) {
+                    bestDist = thisDist;
+                    bestIdx = j;
+                }
+            }
+            if (bestDist < thresh) {
+                inliers++;
+            }
+            thisIdx[i] = bestIdx;
+            thisDist[i] = bestDist;
+        }
+        disp(MSG_INFO, ("Amount of inliers found with the final transformation: " + std::to_string(inliers)).c_str());
+        return {thisIdx, thisDist, true};
+    }
+    return {thisIdx, thisDist, false}; 
+}
+
+std::vector<std::vector<float>> NIBR::LatentTransformer::eigenMatrixToVector(const Eigen::MatrixXf &mat) {
+    std::vector<std::vector<float>> out(mat.rows(), std::vector<float>(mat.cols()));
+    for (int i = 0; i < mat.rows(); ++i)
+        for (int j = 0; j < mat.cols(); ++j)
+            out[i][j] = mat(i, j);
+    return out;
+}
+
+Eigen::MatrixXf NIBR::LatentTransformer::vectorToEigenMatrix(const std::vector<std::vector<float>> &vec) {
+    size_t rows = vec.size();
+    size_t cols = vec[0].size();
+    Eigen::MatrixXf mat(rows, cols);
+    for (size_t i = 0; i < rows; ++i) {
+        for (size_t j = 0; j < cols; ++j) {
+            mat(i, j) = vec[i][j];
+        }
+    }
+    return mat;
+}
+
+std::vector<std::vector<float>> NIBR::LatentTransformer::combineDims(std::string l1_fname, std::vector<std::vector<float>> transformed) {
+
+    std::vector<std::vector<float>> output = transformed;
+
+    std::ifstream file(l1_fname, std::ios::binary);
+    if (!file)
+        throw std::runtime_error("Failed to open " + l1_fname);
+
+    std::vector<float> full_buffer(this->streamlineAmount * this->fileDim);
+    file.read(reinterpret_cast<char*>(full_buffer.data()), this->fileDim * this->streamlineAmount * sizeof(float));
+
+    std::vector<float> sliced_buffer;
+    sliced_buffer.reserve((this->streamlineAmount * (this->fileDim - this->finDim)));
+    for(size_t i = 0; i < this->streamlineAmount * this->fileDim; i += this->fileDim) {
+        for (size_t j = 0; j < this->fileDim; ++j)
+            if(j >= this->finDim) {
+                sliced_buffer.push_back(full_buffer[i + j]);
+            }
+                
+    }
+
+    for(size_t i = 0; i < this->streamlineAmount; ++i) {
+        for(size_t j = 0; j < (this->fileDim - this->finDim); ++j) {
+            output[i].push_back(sliced_buffer[i*(this->fileDim - this->finDim) + j]);
+        }
+    }
+    std::cout << "done output loop" << std::endl;
+
+    return output;
 }

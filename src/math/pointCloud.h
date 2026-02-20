@@ -2,6 +2,38 @@
 
 #include <Eigen/Dense>
 #include <vector>
+#include "nanoflann/nanoflann.hpp"
+
+struct matchStreamlineOpts {
+    int maxIters = 120;
+    int sampleAmount = 30;
+    float thresh = 0.001;
+    int knnk = 10;
+    int stopIterStreak = std::numeric_limits<int>::max();
+    int icpIters = 10;
+    std::string outputTransform = "";
+    bool skipWorseICP = false;
+};
+
+struct EigenMatrixNanoflannAdaptor {
+    const Eigen::MatrixXf &obj;
+
+    EigenMatrixNanoflannAdaptor(const Eigen::MatrixXf &mat) : obj(mat) {}
+
+    inline size_t kdtree_get_point_count() const {
+        return obj.rows();
+    }
+
+    inline float kdtree_get_pt(const size_t idx, const size_t dim) const {
+        return obj(idx, dim);
+    }
+
+    template <class BBOX>
+    bool kdtree_get_bbox(BBOX&) const { return false; }
+
+};
+
+
 
 namespace NIBR
 {
@@ -72,6 +104,57 @@ namespace NIBR
     private:
         struct Impl;
         Impl* pImpl;
+    };
+
+    class LatentTransformer {
+        public:
+            LatentTransformer(std::string l1_fname, std::string l2_fname, size_t streamlineAmount, size_t fileDim, size_t finDim);
+            ~LatentTransformer();
+
+            Eigen::MatrixXf load_bin(const std::string& path, int rows, int realSize, int cols);
+            Eigen::MatrixXf solve_affine();
+            Eigen::MatrixXf solve_rigid();
+            Eigen::MatrixXf solve_rigid(Eigen::MatrixXf l1, Eigen::MatrixXf l2, size_t finDim, Eigen::MatrixXf &save_R, Eigen::VectorXf &save_b);
+            void getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, Eigen::MatrixXf R_total, Eigen::VectorXf b_total, int k);
+            void shuffle_l2();
+            std::vector<float> getkNNKdTree(int k, int i, const Eigen::MatrixXf &input);
+            std::vector<float> getkNN(int k, int i, const Eigen::MatrixXf &input);
+            std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(matchStreamlineOpts opts);
+            std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(std::vector<std::vector<float>> transformVector);
+            std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(std::vector<std::vector<float>> transformVector, std::vector<size_t> indicesToGet);
+            std::vector<std::vector<float>> combineDims(std::string l1_fname, std::vector<std::vector<float>> transformed);
+            const Eigen::MatrixXf &get_l1() const {return this->l1;}
+            const Eigen::MatrixXf &get_l2() const {return this->l2;}
+            std::vector<std::vector<float>> l1_knn;
+            std::vector<std::vector<float>> l2_knn;
+            bool usePrecomputedKNN = false;
+            void buildKDtrees();
+            void update_l1_tree();
+            std::vector<float> getkNN_l1(int k, int i) const;
+            std::vector<float> getkNN_l2(int k, int i) const;
+            std::vector<std::vector<float>> eigenMatrixToVector(const Eigen::MatrixXf &mat);
+            Eigen::MatrixXf vectorToEigenMatrix(const std::vector<std::vector<float>> &vec);
+            std::vector<std::vector<float>> loadTransformFromFile(std::string fileName, size_t size);
+
+        private:
+            using KDTree = nanoflann::KDTreeSingleIndexAdaptor
+                    <nanoflann::L2_Simple_Adaptor
+                    <float, EigenMatrixNanoflannAdaptor>,
+                    EigenMatrixNanoflannAdaptor, -1
+                    >;
+            Eigen::MatrixXf l1;
+            Eigen::MatrixXf l2;
+            size_t fileDim;
+            size_t finDim;
+            size_t streamlineAmount;
+            std::unique_ptr<EigenMatrixNanoflannAdaptor> adaptor_l1;
+            std::unique_ptr<EigenMatrixNanoflannAdaptor> adaptor_l2;
+
+            std::unique_ptr<KDTree> index_l1;
+            std::unique_ptr<KDTree> index_l2;
+            
+            
+            
     };
 
 }

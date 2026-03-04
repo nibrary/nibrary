@@ -698,7 +698,7 @@ void NIBR::LatentTransformer::getSample(int sampleAmount, size_t thisFinDim, Eig
         l1_sample.row(i) = l1.row(i1);
 
         if(this->usePrecomputedKNN){
-            for(size_t i = 0; i < l2.rows(); ++i) {
+            for(size_t i = 0; i < static_cast<size_t>(l2.rows()); ++i) {
                 std::vector<float> knn_neighbors_l2 = this->l2_knn[i];
                 float sum = 0.0f;
                 for (int h = 0; h < k; ++h) {
@@ -711,7 +711,7 @@ void NIBR::LatentTransformer::getSample(int sampleAmount, size_t thisFinDim, Eig
                 }
             }
         } else {
-            for(size_t i = 0; i < l2.rows(); ++i) {
+            for(size_t i = 0; i < static_cast<size_t>(l2.rows()); ++i) {
                 std::vector<float> knn_neighbors_l2 = getkNN(k, i, this->l2);
                 float sum = 0.0f;
                 for (int h = 0; h < k; ++h) {
@@ -811,6 +811,16 @@ std::vector<std::vector<float>> NIBR::LatentTransformer::loadTransformFromFile(s
     return matrix;
 }
 
+void NIBR::LatentTransformer::guessInitialTranslation(Eigen::VectorXf &b_total) {
+
+
+    Eigen::VectorXf centroid_l1 = l1.colwise().mean().transpose();
+    Eigen::VectorXf centroid_l2 = l2.colwise().mean().transpose();
+
+    Eigen::VectorXf translation = centroid_l2 - centroid_l1;
+    b_total = translation;
+}
+
 
 std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::matchStreamlines(matchStreamlineOpts opts) {
 
@@ -822,6 +832,8 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
     int stopIterStreak = opts.stopIterStreak;
     int kNN_k = opts.knnk;
     bool skipWorseICP = opts.skipWorseICP;
+    bool guessInitialTranslation = opts.guessInitialTranslation;
+    size_t stopAtInliers = opts.stopAtInliers;
 
     size_t bestICP = 0;
 
@@ -845,15 +857,25 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
     Eigen::MatrixXf R_total = Eigen::MatrixXf::Identity(finDim, finDim);
     Eigen::VectorXf b_total = Eigen::VectorXf::Zero(finDim);
 
+    Eigen::MatrixXf R_total_combined = Eigen::MatrixXf::Identity(finDim, finDim);
+    Eigen::VectorXf b_total_combined = Eigen::VectorXf::Zero(finDim);
+
     std::vector<float> bestDistSums;
     std::vector<float> bestDistSumsMatchesOnly;
     std::vector<bool>  bestDistIsBest;
     bool foundAtleastOne = false;
     bool totalFoundAtLeastOne = false;
+    bool needToUpdateTree = false;
 
     std::vector<float>  bestDistSumsMT(maxIters, 0.0);
     std::vector<float>  bestDistSumsMatchesOnlyMT(maxIters, 0.0);
     std::vector<int> bestDistIsBestMT(maxIters, 0);
+
+    if(guessInitialTranslation) {
+        std::cout << "b total: " << b_total << std::endl;
+        this->guessInitialTranslation(b_total);
+        
+    }
 
     int icp_iter = 0;
 
@@ -861,15 +883,18 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
 
         size_t currentBestICP = 0;
 
-        std::cout << "r total: " << R_total << std::endl;
-        std::cout << "b total: " << b_total << std::endl;
+        std::cout << "r total: "  << std::setprecision(9) << R_total << std::endl;
+        std::cout << "b total: "  << std::setprecision(9) << b_total << std::endl;
+        std::cout << "r total before: "  << std::setprecision(9) << R_total_combined << std::endl;
 
         disp(MSG_INFO, ("Starting ICP iteration " + std::to_string(icp_iter)).c_str());
-        if(icp_iter > 0 && foundAtleastOne) {
+        if(needToUpdateTree || (icp_iter == 0 && guessInitialTranslation)) {
             disp(MSG_INFO, ("Updating KD-Tree"));
 
             Eigen::MatrixXf l1_transformed = (l1 * R_total.transpose()).rowwise() + b_total.transpose();
+            std::cout << "l1_before: " << l1.row(0) << std::endl;
             l1 = l1_transformed.eval();
+            std::cout << "l1_after: " << l1.row(0) << std::endl;
             update_l1_tree();
             std::vector<std::vector<float>> l1_all_knn;
             for(size_t i = 0; i < streamlineAmount; ++i) {
@@ -878,9 +903,17 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             }
             l1_knn = l1_all_knn;
 
+            
+
+            R_total_combined = R_total * R_total_combined;
+            b_total_combined = R_total * b_total_combined + b_total;
+
+            std::cout << "r total after: "  << std::setprecision(9) << R_total_combined << std::endl;
+
             R_total = Eigen::MatrixXf::Identity(finDim, finDim);
             b_total = Eigen::VectorXf::Zero(finDim);
             foundAtleastOne = false;
+            needToUpdateTree = false;
 
         }
 
@@ -948,12 +981,14 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             auto biggestIndex = std::distance(bestInliersMT.begin(), std::max_element(bestInliersMT.begin(), bestInliersMT.end()));
             R_total = best_RMT[biggestIndex] * R_total;
             b_total = best_RMT[biggestIndex] * b_total + best_bMT[biggestIndex];
+            needToUpdateTree = true;
         } else if (foundAtleastOne && skipWorseICP && bestICP <= currentBestICP) {
             std::cout << "currentBestICP >= bestICP" << std::endl;
             std::cout << currentBestICP << " >= " << bestICP << std::endl;
             auto biggestIndex = std::distance(bestInliersMT.begin(), std::max_element(bestInliersMT.begin(), bestInliersMT.end()));
             R_total = best_RMT[biggestIndex] * R_total;
             b_total = best_RMT[biggestIndex] * b_total + best_bMT[biggestIndex];
+            needToUpdateTree = true;
         } else if (foundAtleastOne && skipWorseICP && bestICP > currentBestICP) {
             std::cout << "Found inliers but worseICP" << std::endl;
             std::cout << "currentBestICP >= bestICP not true" << std::endl;
@@ -962,6 +997,9 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
 
         bestICP = bestICP <= currentBestICP ? currentBestICP : bestICP;
         ++icp_iter;
+        if(bestICP >= stopAtInliers) {
+            break;
+        }
     } while ( icp_iter < icpIters);
 
 
@@ -985,6 +1023,8 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
         if(opts.outputTransform != "") {
             NIBR::disp(MSG_INFO, "Writing transformation matrix to disk");
             Eigen::MatrixXf T = Eigen::MatrixXf::Identity(this->finDim + 1, this->finDim + 1);
+            //T.topLeftCorner(this->finDim, this->finDim) = R_total_combined;
+            //T.topRightCorner(this->finDim, 1) = b_total_combined;
             T.topLeftCorner(this->finDim, this->finDim) = R_total;
             T.topRightCorner(this->finDim, 1) = b_total;
             auto transformVector = this->eigenMatrixToVector(T);
@@ -997,6 +1037,25 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
                         ofs.write(reinterpret_cast<const char*>(vec.data()), vec.size() * sizeof(float));
                     }
                 ofs.close();
+                disp(MSG_INFO, "Writing transformation matrix finished succesfully.");
+            }
+
+            NIBR::disp(MSG_INFO, "Writing transformation matrix to disk");
+            Eigen::MatrixXf T_total = Eigen::MatrixXf::Identity(this->finDim + 1, this->finDim + 1);
+            T_total.topLeftCorner(this->finDim, this->finDim) = R_total_combined;
+            T_total.topRightCorner(this->finDim, 1) = b_total_combined;
+            //T.topLeftCorner(this->finDim, this->finDim) = R_total;
+            //T.topRightCorner(this->finDim, 1) = b_total;
+            auto transformVector_total = this->eigenMatrixToVector(T_total);
+            std::ofstream ofs2(opts.outputTransform+"_total.bin", std::ios::binary);
+            if (!ofs2) {
+                disp(MSG_ERROR, "Failed to open output file for writing the transformation matrix.");
+                
+            } else {
+                for (const auto& vec : transformVector_total) {
+                        ofs2.write(reinterpret_cast<const char*>(vec.data()), vec.size() * sizeof(float));
+                    }
+                ofs2.close();
                 disp(MSG_INFO, "Writing transformation matrix finished succesfully.");
             }
         }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Eigen/Dense>
+#include <limits>
 #include <vector>
 #include "nanoflann/nanoflann.hpp"
 
@@ -13,6 +14,8 @@ struct matchStreamlineOpts {
     int icpIters = 10;
     std::string outputTransform = "";
     bool skipWorseICP = false;
+    bool guessInitialTranslation = false;
+    size_t stopAtInliers = std::numeric_limits<size_t>::max();
 };
 
 struct EigenMatrixNanoflannAdaptor {
@@ -135,6 +138,7 @@ namespace NIBR
             std::vector<std::vector<float>> eigenMatrixToVector(const Eigen::MatrixXf &mat);
             Eigen::MatrixXf vectorToEigenMatrix(const std::vector<std::vector<float>> &vec);
             std::vector<std::vector<float>> loadTransformFromFile(std::string fileName, size_t size);
+            void guessInitialTranslation(Eigen::VectorXf &b_total);
 
         private:
             using KDTree = nanoflann::KDTreeSingleIndexAdaptor

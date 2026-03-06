@@ -3,6 +3,7 @@
 #include "base/verbose.h"
 #include "math/randomThings.h"
 #include "nanoflann/nanoflann.hpp"
+#include <chrono>
 #include <cstddef>
 #include <limits>
 #include <algorithm>
@@ -461,6 +462,9 @@ Eigen::MatrixXf NIBR::LatentTransformer::solve_rigid(Eigen::MatrixXf l1, Eigen::
 
     Eigen::MatrixXf R = V * U.transpose();
 
+    //std::cout << "U.size: " << U.rows() << " | " << U.cols() << std::endl;
+    //std::cout << "V.size: " << V.rows() << " | " << V.cols() << std::endl;
+
     save_R = R;
 
     if (R.determinant() < 0)
@@ -675,10 +679,36 @@ std::vector<float> NIBR::LatentTransformer::getkNN(int k, int i, const Eigen::Ma
     return nearestDistances;
 }
 
-void NIBR::LatentTransformer::getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, Eigen::MatrixXf R_total, Eigen::VectorXf b_total, int k)
+size_t LatentTransformer::nearestL2(const Eigen::VectorXf& query, float& dist2) const
 {
+    size_t ret_index;
+    nanoflann::KNNResultSet<float> resultSet(1);
+    resultSet.init(&ret_index, &dist2);
 
-    NIBR::RandomDoer rng;
+    index_l2->findNeighbors(
+        resultSet,
+        query.data(),
+        nanoflann::SearchParameters(10)
+    );
+
+    return ret_index;
+}
+
+size_t LatentTransformer::amountWithinThresh(const Eigen::VectorXf& query, float thresh) const {
+    std::vector<nanoflann::ResultItem<unsigned int, float>> matches;
+
+    const float thresh2 = thresh * thresh;
+
+    return index_l2->radiusSearch(
+        query.data(),
+        thresh2,
+        matches,
+        nanoflann::SearchParameters()
+    );
+}
+
+void NIBR::LatentTransformer::getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, int k)
+{
 
     l1_sample.resize(sampleAmount, thisFinDim);
     l2_sample.resize(sampleAmount, thisFinDim);
@@ -833,15 +863,16 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
     int kNN_k = opts.knnk;
     bool skipWorseICP = opts.skipWorseICP;
     bool guessInitialTranslation = opts.guessInitialTranslation;
+    bool computeFinalInliers = opts.computeFinalInliers;
     size_t stopAtInliers = opts.stopAtInliers;
 
     size_t bestICP = 0;
 
 
     float avgNorm = 0.0f;
-    for (int i = 0; i < this->l1.rows(); ++i)
-        avgNorm += this->l1.row(i).squaredNorm();
-    avgNorm /= this->l1.rows();
+    for (int i = 0; i < this->l2.rows(); ++i)
+        avgNorm += this->l2.row(i).squaredNorm();
+    avgNorm /= this->l2.rows();
 
     std::cout << "avgnorm: " << avgNorm << std::endl;
 
@@ -926,21 +957,39 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
         std::vector<Eigen::VectorXf> best_bMT(MT::MAXNUMBEROFTHREADS());
 
         auto ransac_run = [&](const NIBR::MT::TASK& task)->void{ 
-
+            
+            auto start_sample = std::chrono::high_resolution_clock::now();
             Eigen::MatrixXf l1_sample;
             Eigen::MatrixXf l2_sample;
-            this->getSample(sampleAmount, thisFinDim, l1_sample, l2_sample, R_total, b_total, kNN_k);
+            this->getSample(sampleAmount, thisFinDim, l1_sample, l2_sample, kNN_k);
             Eigen::MatrixXf save_R;
             Eigen::VectorXf save_b;
+            auto end_sample = std::chrono::high_resolution_clock::now();
+
+            auto start_guess = std::chrono::high_resolution_clock::now();
 
             auto guessTransform = this->solve_rigid(l1_sample, l2_sample, thisFinDim, save_R, save_b);
+            auto end_guess = std::chrono::high_resolution_clock::now();
             size_t inliers = 0;
 
             float bestDistSum = 0.0f;
             float bestDistSumMatchesOnly = 0.0f;
 
+            auto start_inliers = std::chrono::high_resolution_clock::now();
             for(int i = 0; i < this->l1.rows(); ++i) {
                 Eigen::VectorXf y = save_R * (R_total * this->l1.row(i).transpose() + b_total) + save_b;
+
+                //auto this_inliers = this->amountWithinThresh(y, thresh);
+
+                float nearestDist;
+
+                size_t this_idx = this->nearestL2(y, nearestDist);
+                if (nearestDist < (thresh)) {
+                    inliers++;
+                    bestDistSumMatchesOnly += nearestDist;
+                }
+                
+                /*
                 float bestDist = std::numeric_limits<float>::max();
 
                 for (int j = 0; j < this->l2.rows(); ++j)
@@ -954,7 +1003,19 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
                     bestDistSumMatchesOnly += bestDist;
                 }
                 bestDistSum += bestDist;
+                */
                     
+            }
+
+            auto end_inliers = std::chrono::high_resolution_clock::now();
+
+            if(task.threadId == 0) {
+                auto duration_sample = std::chrono::duration_cast<std::chrono::milliseconds>(end_sample - start_sample);
+                auto duration_guess = std::chrono::duration_cast<std::chrono::milliseconds>(end_guess - start_guess);
+                auto duration_inliers = std::chrono::duration_cast<std::chrono::milliseconds>(end_inliers - start_inliers);
+                std::cout << "sample duration: " << duration_sample.count() << "ms" << std::endl;
+                std::cout << "guess duration: " << duration_guess.count() << "ms" << std::endl;
+                std::cout << "inliers duration: " << duration_inliers.count() << "ms" << std::endl;
             }
 
             if (inliers > bestInliersMT[task.threadId]) {
@@ -998,7 +1059,13 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
         bestICP = bestICP <= currentBestICP ? currentBestICP : bestICP;
         ++icp_iter;
         if(bestICP >= stopAtInliers) {
+            R_total_combined = R_total * R_total_combined;
+            b_total_combined = R_total * b_total_combined + b_total;
             break;
+        }
+        if(icp_iter >= icpIters){
+            R_total_combined = R_total * R_total_combined;
+            b_total_combined = R_total * b_total_combined + b_total;
         }
     } while ( icp_iter < icpIters);
 
@@ -1059,6 +1126,9 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
                 disp(MSG_INFO, "Writing transformation matrix finished succesfully.");
             }
         }
+        
+
+        // TODO: use kd-tree here instead of bruteforcing as it is slow on larger sline amounts
 
         size_t inliers = 0;
         for(int i = 0; i < this->l1.rows(); ++i) {
@@ -1080,6 +1150,8 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             thisDist[i] = bestDist;
         }
         disp(MSG_INFO, ("Amount of inliers found with the final transformation: " + std::to_string(inliers)).c_str());
+
+        
         return {thisIdx, thisDist, true};
     }
     return {thisIdx, thisDist, false}; 

@@ -65,11 +65,6 @@ namespace NIBR
     
     class Clusterer {
     public:
-        enum class Mode {
-            DISCOVERY,  // Pass 1: Online updates, create new clusters
-            REFINEMENT, // Pass 2: Accumulate sums/counts (update at end)
-            COVERAGE    // Pass 3: Fixed centers, create new only if needed
-        };
 
         Clusterer(int dim, float distanceThreshold, bool shuffle = true);
         ~Clusterer();
@@ -77,17 +72,15 @@ namespace NIBR
         Clusterer(const Clusterer&) = delete;
         Clusterer& operator=(const Clusterer&) = delete;
 
-        // Set the operation mode
-        void setMode(Mode mode);
-
-        // Process a batch of points according to the current mode
+        // Process a batch of points
         void process(const std::vector<Eigen::VectorXf>& points);
 
         // Update centers based on accumulated sums and counts.
         // - centers[i] = sums[i] / counts[i]
         // - Resets sums and counts for the next pass.
         // - Rebuilds KD-Tree.
-        void updateCenters();
+        // - Squeezes overlapping clusters.
+        void updateAndSqueezeCenters();
 
         // Returns {index, squaredDistance} of the nearest cluster center.
         // Returns {-1, NaN} if no centers exist.

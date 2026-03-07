@@ -26,14 +26,12 @@ typedef nanoflann::KDTreeSingleIndexDynamicAdaptor<nanoflann::L2_Simple_Adaptor<
 
 struct NIBR::Clusterer::Impl {
     
+    // Cluster data
     std::vector<Eigen::VectorXf> centers;
     std::vector<Eigen::VectorXd> sums;
     std::vector<double>          counts;
     int                          dim;
     int                          maxLeafSize;
-    float                        distanceThreshold;
-    float                        squaredDistanceThreshold;
-    Clusterer::Mode              mode;
     bool                         shuffle;
     std::mt19937                 rng;
     size_t                       totalProcessed;
@@ -41,10 +39,30 @@ struct NIBR::Clusterer::Impl {
     // KDTrees
     PointCloud cloud, newCloud;
     std::unique_ptr<KDTreeDynamic> kdtree, newkdtree;
+
+    // Thresholds
+    float                        hardDistanceThreshold;       // T
+    float                        sqHardDistanceThreshold;     // T^2
+    float                        discoveryThreshold;          // 0.5T
+    float                        sqDiscoveryThreshold;        // (0.5T)^2
+    
+    // Trackers for the tight bounding radius
+    std::vector<float>           maxSqDist;
+    std::vector<float>           newMaxSqDist;
+    std::vector<float>           sqDistBuffer; // Buffer to hold distances from Phase 1
     
 
     // Constructors
-    Impl(int d, float distThresh, bool shuf) : dim(d), distanceThreshold(distThresh), squaredDistanceThreshold(distThresh*distThresh), mode(Clusterer::Mode::DISCOVERY), shuffle(shuf), kdtree(nullptr) {
+    Impl(int d, float finalThresh, bool shuf) : 
+        dim(d), 
+        hardDistanceThreshold(finalThresh), 
+        sqHardDistanceThreshold(finalThresh * finalThresh),
+        discoveryThreshold(finalThresh * 0.5f), 
+        sqDiscoveryThreshold((finalThresh * 0.5f) * (finalThresh * 0.5f)),
+        shuffle(shuf), kdtree(nullptr) 
+    {
+
+        // Initialize random number generator
         std::random_device rd;
         rng.seed(rd());
         maxLeafSize = ((256/dim) > 10) ? 10 : (256/dim);
@@ -78,19 +96,17 @@ NIBR::Clusterer::~Clusterer() {
     delete pImpl;
 }
 
-void NIBR::Clusterer::setMode(Mode mode) {
-    pImpl->mode = mode;
-}
-
 void NIBR::Clusterer::setCenters(const std::vector<Eigen::VectorXf>& centers) {
     pImpl->centers = centers;
     if (!centers.empty()) {
         pImpl->dim = centers[0].size();
         pImpl->sums.assign(centers.size(), Eigen::VectorXd::Zero(pImpl->dim));
         pImpl->counts.assign(centers.size(), 0.0);
+        pImpl->maxSqDist.assign(centers.size(), 0.0f);
     } else {
         pImpl->sums.clear();
         pImpl->counts.clear();
+        pImpl->maxSqDist.clear();
     }
     pImpl->cloud.points = &pImpl->centers;
     pImpl->kdtree->buildIndex();
@@ -121,52 +137,165 @@ std::tuple<int, float> findClosestCenter(const KDTreeDynamic* kdtree, const Eige
     return std::make_tuple((int)closestCenterIndex, squaredDist);
 }
 
-void NIBR::Clusterer::updateCenters() {
+std::pair<int, float> NIBR::Clusterer::assign(const Eigen::VectorXf& point) {
+    if (!pImpl->kdtree || pImpl->centers.empty() || pImpl->kdtree->size_ == 0) {
+        return {-1, std::numeric_limits<float>::quiet_NaN()};
+    }
     
-    // Update centers
+    auto [idx, sqDist] = findClosestCenter(pImpl->kdtree.get(), point);
+    
+    return {idx, sqDist}; 
+}
+
+void NIBR::Clusterer::updateAndSqueezeCenters() {
+    
+    std::vector<float> boundedRadii(pImpl->centers.size(), 0.0f);
+
+    // 1. SHIFT CENTERS & CALCULATE TIGHT BOUNDS
     for (size_t i = 0; i < pImpl->centers.size(); ++i) {
         if (pImpl->counts[i] > 0) {
-            pImpl->centers[i] = (pImpl->sums[i] / pImpl->counts[i]).cast<float>();
+            Eigen::VectorXf target = (pImpl->sums[i] / pImpl->counts[i]).cast<float>();
+            float shift_len = (target - pImpl->centers[i]).norm();
+            float r_true    = std::sqrt(pImpl->maxSqDist[i]);
+            
+            pImpl->centers[i] = target;
+            boundedRadii[i]   = r_true + shift_len; 
         }
     }
 
-    // Reset sums and counts
-    for (auto& s : pImpl->sums) s.setZero();
-    std::fill(pImpl->counts.begin(), pImpl->counts.end(), 0.0f);
+    // 2. THE SQUEEZE (In-Memory Greedy Merge)
+    float T = pImpl->hardDistanceThreshold;
+    bool merged_any = true;
+    
+    while (merged_any) {
+        merged_any = false;
+        
+        // Ensure tree is up to date for neighbor searches
+        pImpl->cloud.points = &pImpl->centers;
+        pImpl->kdtree->buildIndex();
 
-    // Rebuild tree with new centers
+        // Active flag to skip centers that have been absorbed
+        std::vector<bool> active(pImpl->centers.size(), true);
+        
+        // Lock flag to prevent merging with phantom KD-tree coordinates
+        std::vector<bool> locked(pImpl->centers.size(), false); 
+        
+        // Sort indices by count descending (merge into denser cores first)
+        std::vector<size_t> sorted_indices(pImpl->centers.size());
+        std::iota(sorted_indices.begin(), sorted_indices.end(), 0);
+        std::sort(sorted_indices.begin(), sorted_indices.end(), [&](size_t a, size_t b) {
+            return pImpl->counts[a] > pImpl->counts[b];
+        });
+
+        for (size_t i_idx = 0; i_idx < sorted_indices.size(); ++i_idx) {
+            size_t i = sorted_indices[i_idx];
+            
+            // Skip if absorbed or if it has already moved in this pass
+            if (!active[i] || locked[i]) continue; 
+
+            float search_radius_sq = (2.0f * T) * (2.0f * T);
+            std::vector<nanoflann::ResultItem<size_t, float>> ret_matches;
+            
+            pImpl->kdtree->radiusSearch(
+                pImpl->centers[i].data(), 
+                search_radius_sq, 
+                ret_matches, 
+                nanoflann::SearchParameters()
+            );
+
+            for (const auto& match : ret_matches) {
+                size_t j = match.first;
+                
+                // Do not merge with a locked center
+                if (i == j || !active[j] || locked[j]) continue; 
+
+                float dist = std::sqrt(match.second);
+                float r_A = boundedRadii[i];
+                float r_B = boundedRadii[j];
+
+                // The Merge Math Guarantee
+                if ((dist / 2.0f) + std::max(r_A, r_B) <= T) {
+                    
+                    pImpl->centers[i] = (pImpl->centers[i] + pImpl->centers[j]) / 2.0f;
+                    boundedRadii[i]   = (dist / 2.0f) + std::max(r_A, r_B);
+                    
+                    pImpl->counts[i] += pImpl->counts[j];
+                    pImpl->sums[i]   += pImpl->sums[j];
+                    
+                    active[j] = false;
+                    
+                    // Lock both centers because their KD-tree coordinates are now invalid!
+                    locked[i] = true; 
+                    locked[j] = true;
+                    
+                    merged_any = true;
+                    
+                    // Break immediately! Center I has moved, we cannot evaluate more matches.
+                    break; 
+                }
+            }
+        }
+
+        // 3. CLEANUP DELETED CENTERS
+        if (merged_any) {
+            std::vector<Eigen::VectorXf> new_centers;
+            std::vector<Eigen::VectorXd> new_sums;
+            std::vector<double>          new_counts;
+            std::vector<float>           new_boundedRadii;
+            std::vector<float>           new_maxSqDist; 
+            
+            for (size_t i = 0; i < pImpl->centers.size(); ++i) {
+                if (active[i]) {
+                    new_centers.push_back(pImpl->centers[i]);
+                    new_sums.push_back(pImpl->sums[i]);
+                    new_counts.push_back(pImpl->counts[i]);
+                    new_boundedRadii.push_back(boundedRadii[i]);
+                    new_maxSqDist.push_back(boundedRadii[i] * boundedRadii[i]); 
+                }
+            }
+            pImpl->centers   = std::move(new_centers);
+            pImpl->sums      = std::move(new_sums);
+            pImpl->counts    = std::move(new_counts);
+            boundedRadii     = std::move(new_boundedRadii);
+            pImpl->maxSqDist = std::move(new_maxSqDist); 
+            
+            disp(MSG_INFO, "Squeeze iteration reduced centers to: %d", pImpl->centers.size());
+        }
+    }
+
     pImpl->cloud.points = &pImpl->centers;
     pImpl->kdtree->buildIndex();
-
-    pImpl->totalProcessed = 0;
 }
 
 void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
     
     if (points.empty()) return;
     pImpl->totalProcessed += points.size();
-    if (pImpl->mode == Mode::DISCOVERY) {
-        disp(MSG_INFO,"Current cluster count: %d. Adding %d points. Total point count: %d",pImpl->centers.size(),points.size(),pImpl->totalProcessed);
-    }
+    disp(MSG_INFO,"Current cluster count: %zu. Adding %zu points. Total point count: %zu",pImpl->centers.size(),points.size(),pImpl->totalProcessed);
 
     // -----------------------------------------------------
     // PHASE 1: Assign existing cluster centers in parallel
     // -----------------------------------------------------
 
     size_t N = points.size();
+
     if (pImpl->assignmentsBuffer.size() < N) pImpl->assignmentsBuffer.resize(N);
-    int* assignments = pImpl->assignmentsBuffer.data();
+    if (pImpl->sqDistBuffer.size() < N)      pImpl->sqDistBuffer.resize(N);
+
+    int*    assignments = pImpl->assignmentsBuffer.data();
+    float*  sqDistances = pImpl->sqDistBuffer.data();
+
+    float currentSqThreshold = pImpl->sqDiscoveryThreshold;
     
     auto searchTask = [&](NIBR::MT::TASK task) -> void {
+        auto [closestIdx, sqDist] = findClosestCenter(pImpl->kdtree.get(), points[task.no]);
 
-        auto [closestIdx, sqDist] = findClosestCenter(pImpl->kdtree, points[task.no]);
-
-        if (sqDist < pImpl->squaredDistanceThreshold) {
+        if (sqDist < currentSqThreshold) {
             assignments[task.no] = closestIdx;
+            sqDistances[task.no] = sqDist;
         } else {
             assignments[task.no] = -1;
         }
-
     };
     
     if (!pImpl->centers.empty()) {
@@ -184,38 +313,21 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
     
     pImpl->unassignedIndicesBuffer.clear();
     
-    if (pImpl->mode == Mode::DISCOVERY || pImpl->mode == Mode::REFINEMENT) {
-        if (pImpl->mode == Mode::REFINEMENT) {
-            disp(MSG_INFO,"Assigning %d points to existing clusters.",N);
-        }
-        for (size_t i = 0; i < N; ++i) {
-            int idx = assignments[i];
-            
-            if (idx != -1) {
-                // Assign to existing cluster: Update stats
-                pImpl->sums[idx]   += points[i].cast<double>();
-                pImpl->counts[idx] += 1.0;
-            } else {
-                // Save for batch processing
-                if (pImpl->mode == Mode::DISCOVERY) {
-                    pImpl->unassignedIndicesBuffer.push_back(i); // Store absolute index
-                }
+    for (size_t i = 0; i < N; ++i) {
+        int idx = assignments[i];
+        
+        if (idx != -1) {
+            // Assign to existing cluster: Update stats
+            pImpl->sums[idx]   += points[i].cast<double>(); // Update the sum of points in the cluster
+            pImpl->counts[idx] += 1.0;                      // Update the count of points in the cluster
+            if (sqDistances[i] > pImpl->maxSqDist[idx]) {
+                pImpl->maxSqDist[idx] = sqDistances[i];     // Update the maximum squared distance for this cluster
             }
-        }
-        if (pImpl->mode == Mode::REFINEMENT) {
-            disp(MSG_INFO,"Done");
-        }
-    } else if (pImpl->mode == Mode::COVERAGE) {
-        // In coverage, we ignore updates to existing, just look for unassigned
-        for (size_t i = 0; i < N; ++i) {
-            if (assignments[i] == -1) {
-                pImpl->unassignedIndicesBuffer.push_back(i); // Store absolute index
-            }
+        } else {
+            // Save for batch processing
+            pImpl->unassignedIndicesBuffer.push_back(i); // Store absolute index
         }
     }
-
-    // If REFINEMENT mode, we are done
-    if (pImpl->mode == Mode::REFINEMENT) return;
 
     disp(MSG_INFO,"%d points are far from any cluster. Computing new clusters...",pImpl->unassignedIndicesBuffer.size());
 
@@ -238,6 +350,7 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
     pImpl->newCenters.clear();
     pImpl->newSums.clear();
     pImpl->newCounts.clear();
+    pImpl->newMaxSqDist.clear();
 
     int miniBatchSize;
     if      (unaCnt <= 100000)  miniBatchSize = 1000;
@@ -264,6 +377,7 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
             size_t numNewCenters = pImpl->newCenters.size();
             std::vector<std::vector<Eigen::VectorXd>> localSums(numChunks, std::vector<Eigen::VectorXd>(numNewCenters, Eigen::VectorXd::Zero(pImpl->dim)));
             std::vector<std::vector<double>>          localCounts(numChunks, std::vector<double>(numNewCenters, 0.0));
+            std::vector<std::vector<float>>           localMaxSqDist(numChunks, std::vector<float>(numNewCenters, 0.0f));
 
             // 3. Define the chunked task
             auto attemptAssignChunk = [&](NIBR::MT::TASK task) -> void {
@@ -277,11 +391,15 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
                     size_t realIdx = pImpl->unassignedIndicesBuffer[start + i];
                     const auto& p  = points[realIdx];
 
-                    auto [closestIdx, sqDist] = findClosestCenter(pImpl->newkdtree, p);
+                    auto [closestIdx, sqDist] = findClosestCenter(pImpl->newkdtree.get(), p);
 
-                    if (sqDist < pImpl->squaredDistanceThreshold) {
+                    if (sqDist < currentSqThreshold) {
                         localSums[chunkIdx][closestIdx]   += p.cast<double>();
                         localCounts[chunkIdx][closestIdx] += 1.0;
+                        // Track thread-local max distance
+                        if (sqDist > localMaxSqDist[chunkIdx][closestIdx]) {
+                            localMaxSqDist[chunkIdx][closestIdx] = sqDist;
+                        }
                     } else {
                         localMisses[i] = 1;
                     }
@@ -297,49 +415,15 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
                     if (localCounts[chunkIdx][k] > 0) {
                         pImpl->newSums[k]   += localSums[chunkIdx][k];
                         pImpl->newCounts[k] += localCounts[chunkIdx][k];
+                        if (localMaxSqDist[chunkIdx][k] > pImpl->newMaxSqDist[k]) {
+                            pImpl->newMaxSqDist[k] = localMaxSqDist[chunkIdx][k];
+                        }
                     }
                 }
             }
 
         } else {
             std::fill(localMisses.begin(), localMisses.end(), 1);
-        }
-
-
-
-        /*
-        auto attemptAssign = [&](NIBR::MT::TASK task) -> void {
-
-            if (pImpl->newCenters.empty()) {
-                localMisses[task.no] = 1;
-                return;
-            }
-
-            size_t realIdx = pImpl->unassignedIndicesBuffer[start + task.no];
-            const auto& p  = points[realIdx];
-
-            auto [closestIdx, sqDist] = findClosestCenter(pImpl->newkdtree, p);
-
-            if (sqDist < pImpl->squaredDistanceThreshold) {
-                // Found a match. Update stats.
-                size_t mutexIdx = closestIdx % MAXMINIBATCHSIZE;
-                std::lock_guard<std::mutex> lock(pImpl->newCenterMutex[mutexIdx]);
-
-                pImpl->newSums[closestIdx]    += p.cast<double>();
-                pImpl->newCounts[closestIdx]  += 1.0;
-            } else {
-                localMisses[task.no] = 1;
-            }
-        };
-
-        NIBR::MT::MTRUN(currentBatchSize, attemptAssign);
-        */
-
-        // Update centers based on accumulated stats (Batch Update)
-        for (size_t k = 0; k < pImpl->newCenters.size(); ++k) {
-             if (pImpl->newCounts[k] > 0) {
-                 pImpl->newCenters[k] = (pImpl->newSums[k] / pImpl->newCounts[k]).cast<float>();
-             }
         }
 
         // -----------------------
@@ -357,28 +441,29 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
                 const auto& p  = points[realIdx];
 
                 int bestCenter = -1;
+                float bestDist = 0.0f;
                 
                 // Greedy linear scan of RECENTLY added centers
                 for (size_t k = centersAddedBeforeThisStep; k < pImpl->newCenters.size(); ++k) {
                     float dist = (p - pImpl->newCenters[k]).squaredNorm();
-                    if (dist < pImpl->squaredDistanceThreshold) {
+                    if (dist < currentSqThreshold) {
                         bestCenter = k;
+                        bestDist   = dist;
                         break;
                     }
                 }
 
                 if (bestCenter != -1) {
                     // Update recent center
-                    double n = pImpl->newCounts[bestCenter] + 1.0;
-                    double alpha = 1.0 / n;
-                    pImpl->newCenters[bestCenter] += (float)alpha * (p - pImpl->newCenters[bestCenter]);
                     pImpl->newSums[bestCenter]    += p.cast<double>();
-                    pImpl->newCounts[bestCenter]   = n;
+                    pImpl->newCounts[bestCenter]  += 1.0;
+                    if (bestDist > pImpl->newMaxSqDist[bestCenter]) pImpl->newMaxSqDist[bestCenter] = bestDist;
                 } else {
                     // Create BRAND NEW center
                     pImpl->newCenters.push_back(p);
                     pImpl->newSums.push_back(p.cast<double>());
                     pImpl->newCounts.push_back(1.0);
+                    pImpl->newMaxSqDist.push_back(0.0f);
                 }
             }
         }
@@ -386,11 +471,6 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
         // --------------------
         // Step C: Rebuild Tree
         // --------------------
-
-        // if (pImpl->newCenters.size() > centersAddedBeforeThisStep) {
-        //     pImpl->newCloud.points = &pImpl->newCenters;
-        //     pImpl->newkdtree->buildIndex();
-        // }
 
         if (pImpl->newCenters.size() > centersAddedBeforeThisStep) {
             size_t newPointsCount = pImpl->newCenters.size() - centersAddedBeforeThisStep;
@@ -409,18 +489,6 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
     // PHASE 4: Merge New Clusters to Global
     // -------------------------------------
 
-    // if (!pImpl->newCenters.empty()) {
-
-    //     disp(MSG_INFO,"%d new cluster centers added.",pImpl->newCenters.size());
-
-    //     pImpl->centers.insert(pImpl->centers.end(), pImpl->newCenters.begin(), pImpl->newCenters.end());
-    //     pImpl->sums.insert(pImpl->sums.end(), pImpl->newSums.begin(), pImpl->newSums.end());
-    //     pImpl->counts.insert(pImpl->counts.end(), pImpl->newCounts.begin(), pImpl->newCounts.end());
-
-    //     pImpl->cloud.points = &pImpl->centers;
-    //     pImpl->kdtree->buildIndex();
-    // }
-
     if (!pImpl->newCenters.empty()) {
         disp(MSG_INFO,"%d new cluster centers added.",pImpl->newCenters.size());
 
@@ -430,6 +498,7 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
         pImpl->centers.insert(pImpl->centers.end(), pImpl->newCenters.begin(), pImpl->newCenters.end());
         pImpl->sums.insert(pImpl->sums.end(), pImpl->newSums.begin(), pImpl->newSums.end());
         pImpl->counts.insert(pImpl->counts.end(), pImpl->newCounts.begin(), pImpl->newCounts.end());
+        pImpl->maxSqDist.insert(pImpl->maxSqDist.end(), pImpl->newMaxSqDist.begin(), pImpl->newMaxSqDist.end());
 
         // If the tree is empty, OR we are adding a huge chunk of points, do a full rebuild.
         // Otherwise, incrementally add the new points to keep it fast

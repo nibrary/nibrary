@@ -48,7 +48,7 @@ namespace NIBR
         // - Resets sums and counts for the next pass.
         // - Rebuilds KD-Tree.
         // - Squeezes overlapping clusters.
-        void updateAndSqueezeCenters();
+        void updateCenters();
 
         // Returns {index, squaredDistance} of the nearest cluster center.
         // Returns {-1, NaN} if no centers exist.
@@ -69,11 +69,23 @@ namespace NIBR
 
     // LatentTransformer class for transforming latent space data
     class LatentTransformer {
-
-        struct matchStreamlineOpts;
-        struct EigenMatrixNanoflannAdaptor;
         
         public:
+
+            struct EigenMatrixNanoflannAdaptor;
+            struct MatchStreamlineOpts {
+                int         maxIters = 120;
+                int         sampleAmount = 30;
+                float       thresh = 0.001;
+                int         knnk = 10;
+                int         stopIterStreak = std::numeric_limits<int>::max();
+                int         icpIters = 10;
+                std::string outputTransform = "";
+                bool        skipWorseICP = false;
+                bool        guessInitialTranslation = false;
+                size_t      stopAtInliers = std::numeric_limits<size_t>::max();
+                bool        computeFinalInliers = false;
+            };
 
             LatentTransformer(std::string l1_fname, std::string l2_fname, size_t streamlineAmount, size_t fileDim, size_t finDim);
             ~LatentTransformer();
@@ -86,7 +98,7 @@ namespace NIBR
             void shuffle_l2();
             std::vector<float> getkNNKdTree(int k, int i, const Eigen::MatrixXf &input);
             std::vector<float> getkNN(int k, int i, const Eigen::MatrixXf &input);
-            std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(matchStreamlineOpts opts);
+            std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(MatchStreamlineOpts opts);
             std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(std::vector<std::vector<float>> transformVector);
             std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(std::vector<std::vector<float>> transformVector, std::vector<size_t> indicesToGet);
             std::vector<std::vector<float>> combineDims(std::string l1_fname, std::vector<std::vector<float>> transformed);

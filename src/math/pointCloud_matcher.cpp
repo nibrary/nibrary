@@ -19,20 +19,6 @@ using namespace NIBR;
 
 typedef nanoflann::KDTreeSingleIndexAdaptor<nanoflann::L2_Simple_Adaptor<float, PointCloud>, PointCloud, -1> KDTree;
 
-struct NIBR::LatentTransformer::matchStreamlineOpts {
-    int         maxIters = 120;
-    int         sampleAmount = 30;
-    float       thresh = 0.001;
-    int         knnk = 10;
-    int         stopIterStreak = std::numeric_limits<int>::max();
-    int         icpIters = 10;
-    std::string outputTransform = "";
-    bool        skipWorseICP = false;
-    bool        guessInitialTranslation = false;
-    size_t      stopAtInliers = std::numeric_limits<size_t>::max();
-    bool        computeFinalInliers = false;
-};
-
 struct NIBR::LatentTransformer::EigenMatrixNanoflannAdaptor {
     const Eigen::MatrixXf &obj;
 
@@ -545,7 +531,7 @@ void NIBR::LatentTransformer::guessInitialTranslation(Eigen::VectorXf &b_total) 
 }
 
 
-std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::matchStreamlines(matchStreamlineOpts opts) {
+std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::matchStreamlines(MatchStreamlineOpts opts) {
 
 
     float thresh_ = opts.thresh;

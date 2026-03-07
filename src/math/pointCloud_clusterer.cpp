@@ -137,7 +137,7 @@ std::pair<int, float> NIBR::Clusterer::assign(const Eigen::VectorXf& point) {
     return {idx, sqDist}; 
 }
 
-void NIBR::Clusterer::updateAndSqueezeCenters() {
+void NIBR::Clusterer::updateCenters() {
     
     if (pImpl->centers.empty()) return;
 

@@ -2,42 +2,9 @@
 
 #include <Eigen/Dense>
 #include <limits>
+#include <string>
 #include <vector>
 #include "nanoflann/nanoflann.hpp"
-
-struct matchStreamlineOpts {
-    int maxIters = 120;
-    int sampleAmount = 30;
-    float thresh = 0.001;
-    int knnk = 10;
-    int stopIterStreak = std::numeric_limits<int>::max();
-    int icpIters = 10;
-    std::string outputTransform = "";
-    bool skipWorseICP = false;
-    bool guessInitialTranslation = false;
-    size_t stopAtInliers = std::numeric_limits<size_t>::max();
-    bool computeFinalInliers = false;
-};
-
-struct EigenMatrixNanoflannAdaptor {
-    const Eigen::MatrixXf &obj;
-
-    EigenMatrixNanoflannAdaptor(const Eigen::MatrixXf &mat) : obj(mat) {}
-
-    inline size_t kdtree_get_point_count() const {
-        return obj.rows();
-    }
-
-    inline float kdtree_get_pt(const size_t idx, const size_t dim) const {
-        return obj(idx, dim);
-    }
-
-    template <class BBOX>
-    bool kdtree_get_bbox(BBOX&) const { return false; }
-
-};
-
-
 
 namespace NIBR
 {
@@ -63,6 +30,7 @@ namespace NIBR
         bool kdtree_get_bbox(BBOX&) const { return false; }
     };
     
+    // Clusterer class for clustering points in a point cloud
     class Clusterer {
     public:
 
@@ -99,8 +67,14 @@ namespace NIBR
         Impl* pImpl;
     };
 
+    // LatentTransformer class for transforming latent space data
     class LatentTransformer {
+
+        struct matchStreamlineOpts;
+        struct EigenMatrixNanoflannAdaptor;
+        
         public:
+
             LatentTransformer(std::string l1_fname, std::string l2_fname, size_t streamlineAmount, size_t fileDim, size_t finDim);
             ~LatentTransformer();
 
@@ -148,8 +122,6 @@ namespace NIBR
 
             std::unique_ptr<KDTree> index_l1;
             std::unique_ptr<KDTree> index_l2;
-            
-            
             
     };
 

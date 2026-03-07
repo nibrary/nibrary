@@ -21,6 +21,8 @@ using namespace NIBR;
 
 typedef nanoflann::KDTreeSingleIndexAdaptor<nanoflann::L2_Simple_Adaptor<float, PointCloud>,PointCloud,-1> KDTree;
 
+typedef nanoflann::KDTreeSingleIndexDynamicAdaptor<nanoflann::L2_Simple_Adaptor<float, PointCloud>, PointCloud, -1> KDTreeDynamic;
+
 struct NIBR::Clusterer::Impl {
     
     std::vector<Eigen::VectorXf> centers;
@@ -36,8 +38,8 @@ struct NIBR::Clusterer::Impl {
     size_t                       totalProcessed;
     
     // KDTrees
-    PointCloud cloud,   newCloud;
-    KDTree    *kdtree, *newkdtree;
+    PointCloud        cloud,   newCloud;
+    KDTreeDynamic    *kdtree, *newkdtree;
     
 
     // Constructors
@@ -47,11 +49,11 @@ struct NIBR::Clusterer::Impl {
         maxLeafSize = ((256/dim) > 10) ? 10 : (256/dim);
 
         cloud.points = &centers;
-        kdtree = new KDTree(dim, cloud, nanoflann::KDTreeSingleIndexAdaptorParams(maxLeafSize));
+        kdtree = new KDTreeDynamic(dim, cloud, nanoflann::KDTreeSingleIndexAdaptorParams(maxLeafSize));
         kdtree->buildIndex();
         
         newCloud.points = &newCenters;
-        newkdtree = new KDTree(dim, newCloud, nanoflann::KDTreeSingleIndexAdaptorParams(maxLeafSize));
+        newkdtree = new KDTreeDynamic(dim, newCloud, nanoflann::KDTreeSingleIndexAdaptorParams(maxLeafSize));
         newkdtree->buildIndex();
 
         totalProcessed = 0;
@@ -69,7 +71,7 @@ struct NIBR::Clusterer::Impl {
     std::vector<Eigen::VectorXf> newCenters;
     std::vector<Eigen::VectorXd> newSums;
     std::vector<double>          newCounts;
-    std::mutex                   newCenterMutex[MAXMINIBATCHSIZE];
+    // std::mutex                   newCenterMutex[MAXMINIBATCHSIZE];
 
 };
 
@@ -111,7 +113,7 @@ int NIBR::Clusterer::getClusterCenterCount() const {
     return pImpl->centers.size();
 }
 
-std::tuple<int, float> findClosestCenter(const KDTree* kdtree, const Eigen::VectorXf& point) {
+std::tuple<int, float> findClosestCenter(const KDTreeDynamic* kdtree, const Eigen::VectorXf& point) {
     if (kdtree->size_ == 0) return {-1, std::numeric_limits<float>::quiet_NaN()};
     
     size_t closestCenterIndex;
@@ -199,7 +201,7 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
                 pImpl->counts[idx] += 1.0;
             } else {
                 // Save for batch processing
-                if (pImpl->mode != Mode::REFINEMENT) {
+                if (pImpl->mode == Mode::DISCOVERY) {
                     pImpl->unassignedIndicesBuffer.push_back(i); // Store absolute index
                 }
             }
@@ -257,6 +259,59 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
         // We use a simple byte array: 0 = Assigned, 1 = Miss
         std::vector<uint8_t> localMisses(currentBatchSize, 0);
 
+        if (!pImpl->newCenters.empty()) {
+    
+            // 1. Determine how many chunks (threads) to use
+            int numChunks = std::min(MAXNUMBEROFTHREADS(), currentBatchSize);
+
+            // 2. Allocate lock-free thread-local storage for this batch
+            size_t numNewCenters = pImpl->newCenters.size();
+            std::vector<std::vector<Eigen::VectorXd>> localSums(numChunks, std::vector<Eigen::VectorXd>(numNewCenters, Eigen::VectorXd::Zero(pImpl->dim)));
+            std::vector<std::vector<double>>          localCounts(numChunks, std::vector<double>(numNewCenters, 0.0));
+
+            // 3. Define the chunked task
+            auto attemptAssignChunk = [&](NIBR::MT::TASK task) -> void {
+                int chunkIdx = task.no;
+                
+                // Calculate the range of points this specific chunk is responsible for
+                int startIdx = (currentBatchSize * chunkIdx) / numChunks;
+                int endIdx   = (currentBatchSize * (chunkIdx + 1)) / numChunks;
+
+                for (int i = startIdx; i < endIdx; ++i) {
+                    size_t realIdx = pImpl->unassignedIndicesBuffer[start + i];
+                    const auto& p  = points[realIdx];
+
+                    auto [closestIdx, sqDist] = findClosestCenter(pImpl->newkdtree, p);
+
+                    if (sqDist < pImpl->squaredDistanceThreshold) {
+                        localSums[chunkIdx][closestIdx]   += p.cast<double>();
+                        localCounts[chunkIdx][closestIdx] += 1.0;
+                    } else {
+                        localMisses[i] = 1;
+                    }
+                }
+            };
+
+            // 4. Run the chunks in parallel
+            NIBR::MT::MTRUN(numChunks, attemptAssignChunk);
+
+            // 5. Merge local arrays into the global pImpl arrays sequentially
+            for (int chunkIdx = 0; chunkIdx < numChunks; ++chunkIdx) {
+                for (size_t k = 0; k < numNewCenters; ++k) {
+                    if (localCounts[chunkIdx][k] > 0) {
+                        pImpl->newSums[k]   += localSums[chunkIdx][k];
+                        pImpl->newCounts[k] += localCounts[chunkIdx][k];
+                    }
+                }
+            }
+
+        } else {
+            std::fill(localMisses.begin(), localMisses.end(), 1);
+        }
+
+
+
+        /*
         auto attemptAssign = [&](NIBR::MT::TASK task) -> void {
 
             if (pImpl->newCenters.empty()) {
@@ -282,6 +337,7 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
         };
 
         NIBR::MT::MTRUN(currentBatchSize, attemptAssign);
+        */
 
         // Update centers based on accumulated stats (Batch Update)
         for (size_t k = 0; k < pImpl->newCenters.size(); ++k) {
@@ -335,8 +391,9 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
         // Step C: Rebuild Tree
         // --------------------
         if (pImpl->newCenters.size() > centersAddedBeforeThisStep) {
-            pImpl->newCloud.points = &pImpl->newCenters;
-            pImpl->newkdtree->buildIndex();
+            // pImpl->newCloud.points = &pImpl->newCenters;
+            // pImpl->newkdtree->buildIndex();
+            pImpl->newkdtree->addPoints(centersAddedBeforeThisStep, pImpl->newCenters.size() - 1);
         }
     }
 
@@ -351,8 +408,9 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
         pImpl->sums.insert(pImpl->sums.end(), pImpl->newSums.begin(), pImpl->newSums.end());
         pImpl->counts.insert(pImpl->counts.end(), pImpl->newCounts.begin(), pImpl->newCounts.end());
 
-        pImpl->cloud.points = &pImpl->centers;
-        pImpl->kdtree->buildIndex();
+        // pImpl->cloud.points = &pImpl->centers;
+        // pImpl->kdtree->buildIndex();
+        pImpl->kdtree->addPoints(oldGlobalSize, pImpl->centers.size() - 1);
     }
     
 }

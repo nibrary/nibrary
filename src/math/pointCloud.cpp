@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <random>
 #include <fstream>
+#include <memory>
 #include <unordered_map>
 
 using namespace NIBR;
@@ -38,8 +39,8 @@ struct NIBR::Clusterer::Impl {
     size_t                       totalProcessed;
     
     // KDTrees
-    PointCloud        cloud,   newCloud;
-    KDTreeDynamic    *kdtree, *newkdtree;
+    PointCloud cloud, newCloud;
+    std::unique_ptr<KDTreeDynamic> kdtree, newkdtree;
     
 
     // Constructors
@@ -49,20 +50,14 @@ struct NIBR::Clusterer::Impl {
         maxLeafSize = ((256/dim) > 10) ? 10 : (256/dim);
 
         cloud.points = &centers;
-        kdtree = new KDTreeDynamic(dim, cloud, nanoflann::KDTreeSingleIndexAdaptorParams(maxLeafSize));
+        kdtree = std::make_unique<KDTreeDynamic>(dim, cloud, nanoflann::KDTreeSingleIndexAdaptorParams(maxLeafSize));
         kdtree->buildIndex();
         
         newCloud.points = &newCenters;
-        newkdtree = new KDTreeDynamic(dim, newCloud, nanoflann::KDTreeSingleIndexAdaptorParams(maxLeafSize));
+        newkdtree = std::make_unique<KDTreeDynamic>(dim, newCloud, nanoflann::KDTreeSingleIndexAdaptorParams(maxLeafSize));
         newkdtree->buildIndex();
 
         totalProcessed = 0;
-    }
-
-    // Destructors
-    ~Impl() {
-        if (kdtree)    delete kdtree;
-        if (newkdtree) delete newkdtree;
     }
 
     // Reusable buffers to avoid reallocations
@@ -116,8 +111,9 @@ int NIBR::Clusterer::getClusterCenterCount() const {
 std::tuple<int, float> findClosestCenter(const KDTreeDynamic* kdtree, const Eigen::VectorXf& point) {
     if (kdtree->size_ == 0) return {-1, std::numeric_limits<float>::quiet_NaN()};
     
-    size_t closestCenterIndex;
-    float  squaredDist;
+    size_t closestCenterIndex   = 0; 
+    float  squaredDist          = std::numeric_limits<float>::max();
+
     nanoflann::KNNResultSet<float> resultSet(1);
     resultSet.init(&closestCenterIndex, &squaredDist);
     kdtree->findNeighbors(resultSet, point.data(), nanoflann::SearchParameters());
@@ -390,27 +386,58 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
         // --------------------
         // Step C: Rebuild Tree
         // --------------------
+
+        // if (pImpl->newCenters.size() > centersAddedBeforeThisStep) {
+        //     pImpl->newCloud.points = &pImpl->newCenters;
+        //     pImpl->newkdtree->buildIndex();
+        // }
+
         if (pImpl->newCenters.size() > centersAddedBeforeThisStep) {
-            // pImpl->newCloud.points = &pImpl->newCenters;
-            // pImpl->newkdtree->buildIndex();
-            pImpl->newkdtree->addPoints(centersAddedBeforeThisStep, pImpl->newCenters.size() - 1);
+            size_t newPointsCount = pImpl->newCenters.size() - centersAddedBeforeThisStep;
+            
+            // If the tree is empty, OR we are adding a huge chunk of points, do a full rebuild.
+            // Otherwise, incrementally add the new points to keep it fast
+            if (centersAddedBeforeThisStep == 0 || newPointsCount > centersAddedBeforeThisStep / 2) {
+                pImpl->newkdtree->buildIndex(); 
+            } else {
+                pImpl->newkdtree->addPoints(centersAddedBeforeThisStep, pImpl->newCenters.size() - 1);
+            }
         }
     }
 
     // -------------------------------------
     // PHASE 4: Merge New Clusters to Global
     // -------------------------------------
-    if (!pImpl->newCenters.empty()) {
 
+    // if (!pImpl->newCenters.empty()) {
+
+    //     disp(MSG_INFO,"%d new cluster centers added.",pImpl->newCenters.size());
+
+    //     pImpl->centers.insert(pImpl->centers.end(), pImpl->newCenters.begin(), pImpl->newCenters.end());
+    //     pImpl->sums.insert(pImpl->sums.end(), pImpl->newSums.begin(), pImpl->newSums.end());
+    //     pImpl->counts.insert(pImpl->counts.end(), pImpl->newCounts.begin(), pImpl->newCounts.end());
+
+    //     pImpl->cloud.points = &pImpl->centers;
+    //     pImpl->kdtree->buildIndex();
+    // }
+
+    if (!pImpl->newCenters.empty()) {
         disp(MSG_INFO,"%d new cluster centers added.",pImpl->newCenters.size());
+
+        size_t oldGlobalSize  = pImpl->centers.size();
+        size_t newPointsCount = pImpl->newCenters.size();
 
         pImpl->centers.insert(pImpl->centers.end(), pImpl->newCenters.begin(), pImpl->newCenters.end());
         pImpl->sums.insert(pImpl->sums.end(), pImpl->newSums.begin(), pImpl->newSums.end());
         pImpl->counts.insert(pImpl->counts.end(), pImpl->newCounts.begin(), pImpl->newCounts.end());
 
-        // pImpl->cloud.points = &pImpl->centers;
-        // pImpl->kdtree->buildIndex();
-        pImpl->kdtree->addPoints(oldGlobalSize, pImpl->centers.size() - 1);
+        // If the tree is empty, OR we are adding a huge chunk of points, do a full rebuild.
+        // Otherwise, incrementally add the new points to keep it fast
+        if (oldGlobalSize == 0 || newPointsCount > oldGlobalSize / 2) {
+            pImpl->kdtree->buildIndex();
+        } else {
+            pImpl->kdtree->addPoints(oldGlobalSize, pImpl->centers.size() - 1);
+        }
     }
     
 }

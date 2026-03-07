@@ -50,13 +50,9 @@ namespace NIBR
 
         // Returns the distance between the vector "p1[0:size-1]" and the data point with index "idx_p2" stored in the class
         inline float kdtree_distance(const float* p1, const size_t idx_p2, size_t size) const {
-            float dist = 0;
-            const float* p2 = (*points)[idx_p2].data();
-            for (size_t i = 0; i < size; ++i) {
-                float d = p1[i] - p2[i];
-                dist += d * d;
-            }
-            return dist;
+            Eigen::Map<const Eigen::VectorXf> p1_vec(p1, size);
+            const Eigen::VectorXf& p2_vec = (*points)[idx_p2];
+            return (p1_vec - p2_vec).squaredNorm();
         }
 
         // Returns the dim'th component of the idx'th point in the class

@@ -658,8 +658,6 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             for(int i = 0; i < this->l1.rows(); ++i) {
                 Eigen::VectorXf y = save_R * (R_total * this->l1.row(i).transpose() + b_total) + save_b;
 
-                //auto this_inliers = this->amountWithinThresh(y, thresh);
-
                 float nearestDist;
 
                 size_t this_idx = this->nearestL2(y, nearestDist);
@@ -667,22 +665,6 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
                     inliers++;
                     bestDistSumMatchesOnly += nearestDist;
                 }
-                
-                /*
-                float bestDist = std::numeric_limits<float>::max();
-
-                for (int j = 0; j < this->l2.rows(); ++j)
-                {
-                    float thisDist = (y - this->l2.row(j).transpose()).squaredNorm();
-                    bestDist = std::min(bestDist, thisDist);
-                }
-
-                if (bestDist < thresh) {
-                    inliers++;
-                    bestDistSumMatchesOnly += bestDist;
-                }
-                bestDistSum += bestDist;
-                */
                     
             }
 
@@ -738,11 +720,39 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
         bestICP = bestICP <= currentBestICP ? currentBestICP : bestICP;
         ++icp_iter;
         if(bestICP >= stopAtInliers) {
+            disp(MSG_INFO, ("Updating KD-Tree"));
+
+            Eigen::MatrixXf l1_transformed = (l1 * R_total.transpose()).rowwise() + b_total.transpose();
+            std::cout << "l1_before: " << l1.row(0) << std::endl;
+            l1 = l1_transformed.eval();
+            std::cout << "l1_after: " << l1.row(0) << std::endl;
+            update_l1_tree();
+            std::vector<std::vector<float>> l1_all_knn;
+            for(size_t i = 0; i < streamlineAmount; ++i) {
+                auto l1_knn = getkNN_l1(kNN_k, i);
+                l1_all_knn.push_back(l1_knn);
+            }
+            l1_knn = l1_all_knn;
+
             R_total_combined = R_total * R_total_combined;
             b_total_combined = R_total * b_total_combined + b_total;
+            
             break;
         }
         if(icp_iter >= icpIters){
+            disp(MSG_INFO, ("Updating KD-Tree"));
+
+            Eigen::MatrixXf l1_transformed = (l1 * R_total.transpose()).rowwise() + b_total.transpose();
+            std::cout << "l1_before: " << l1.row(0) << std::endl;
+            l1 = l1_transformed.eval();
+            std::cout << "l1_after: " << l1.row(0) << std::endl;
+            update_l1_tree();
+            std::vector<std::vector<float>> l1_all_knn;
+            for(size_t i = 0; i < streamlineAmount; ++i) {
+                auto l1_knn = getkNN_l1(kNN_k, i);
+                l1_all_knn.push_back(l1_knn);
+            }
+            l1_knn = l1_all_knn;
             R_total_combined = R_total * R_total_combined;
             b_total_combined = R_total * b_total_combined + b_total;
         }
@@ -807,27 +817,28 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
         }
         
 
-        // TODO: use kd-tree here instead of bruteforcing as it is slow on larger sline amounts
-
         size_t inliers = 0;
+
+        
+
+        auto start_count = std::chrono::high_resolution_clock::now();
+
         for(int i = 0; i < this->l1.rows(); ++i) {
             Eigen::VectorXf y = R_total * this->l1.row(i).transpose() + b_total;
-            float bestDist = std::numeric_limits<float>::max();
-            int bestIdx = -1;
-            for (int j = 0; j < this->l2.rows(); ++j)
-            {
-                float thisDist = (y - this->l2.row(j).transpose()).squaredNorm();
-                if(thisDist < bestDist) {
-                    bestDist = thisDist;
-                    bestIdx = j;
-                }
-            }
-            if (bestDist < thresh) {
+
+            float nearestDist;
+
+            size_t this_idx = this->nearestL2(y, nearestDist);
+            if (nearestDist < (thresh)) {
                 inliers++;
             }
-            thisIdx[i] = bestIdx;
-            thisDist[i] = bestDist;
+            thisIdx[i] = this_idx;
+            thisDist[i] = nearestDist;
         }
+
+        auto end_count = std::chrono::high_resolution_clock::now();
+        auto duration_count = std::chrono::duration_cast<std::chrono::milliseconds>(end_count - start_count);
+        std::cout << "count duration: " << duration_count.count() << "ms" << std::endl;
         disp(MSG_INFO, ("Amount of inliers found with the final transformation: " + std::to_string(inliers)).c_str());
 
         

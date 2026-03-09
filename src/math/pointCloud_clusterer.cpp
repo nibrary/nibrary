@@ -1,4 +1,5 @@
 #include "base/multithreader.h"
+#include "base/vectorOperations.h"
 #include "pointCloud.h"
 #include "base/verbose.h"
 #include "math/randomThings.h"
@@ -6,6 +7,7 @@
 #include <cstddef>
 #include <limits>
 #include <algorithm>
+#include <mutex>
 #include <string>
 #include <tuple>
 #include <random>
@@ -23,12 +25,14 @@ struct NIBR::Clusterer::Impl {
     // Cluster data
     std::vector<Eigen::VectorXf> centers;
     std::vector<Eigen::VectorXd> sums;
-    std::vector<double>          counts;
+    std::vector<size_t>          counts;
     int                          dim;
     int                          maxLeafSize;
     bool                         shuffle;
     std::mt19937                 rng;
     size_t                       totalProcessed;
+    size_t                       maxCenterCount;
+    size_t                       minCenterSize;
     
     // KDTrees
     PointCloud cloud, newCloud;
@@ -45,13 +49,16 @@ struct NIBR::Clusterer::Impl {
     
 
     // Constructors
-    Impl(int d, float finalThresh, bool shuf) : 
-        dim(d),
-        shuffle(shuf), 
-        kdtree(nullptr),
-        hardDistanceThreshold(finalThresh), 
-        sqDiscoveryThreshold((finalThresh * DISCOVERYTHRESHOLDSCALE) * (finalThresh * DISCOVERYTHRESHOLDSCALE))
+    Impl(int d, float finalThresh, size_t maxCount, size_t minSize, bool shuf)
     {
+
+        dim            = d;
+        maxCenterCount = maxCount;
+        minCenterSize  = minSize;
+        shuffle        = shuf;
+
+        hardDistanceThreshold = finalThresh;
+        sqDiscoveryThreshold  = (finalThresh * DISCOVERYTHRESHOLDSCALE) * (finalThresh * DISCOVERYTHRESHOLDSCALE);
 
         // Initialize random number generator
         std::random_device rd;
@@ -78,8 +85,8 @@ struct NIBR::Clusterer::Impl {
 
 };
 
-NIBR::Clusterer::Clusterer(int dim,float distanceThreshold, bool shuffle) {
-    pImpl = new Impl(dim, distanceThreshold, shuffle);
+NIBR::Clusterer::Clusterer(int dim, float distanceThreshold, size_t maxCenterCount, size_t minCenterSize, bool shuffle) {
+    pImpl = new Impl(dim, distanceThreshold, maxCenterCount, minCenterSize, shuffle);
 }
 
 NIBR::Clusterer::~Clusterer() {
@@ -91,7 +98,7 @@ void NIBR::Clusterer::setCenters(const std::vector<Eigen::VectorXf>& centers) {
     if (!centers.empty()) {
         pImpl->dim = centers[0].size();
         pImpl->sums.assign(centers.size(), Eigen::VectorXd::Zero(pImpl->dim));
-        pImpl->counts.assign(centers.size(), 0.0);
+        pImpl->counts.assign(centers.size(), 0);
         pImpl->maxSqDist.assign(centers.size(), 0.0f);
     } else {
         pImpl->sums.clear();
@@ -106,11 +113,11 @@ std::vector<Eigen::VectorXf> NIBR::Clusterer::getClusterCenters() const {
     return pImpl->centers;
 }
 
-std::vector<double> NIBR::Clusterer::getNumberOfElementsInEachCluster() const {
+std::vector<size_t> NIBR::Clusterer::getNumberOfElementsInEachCluster() const {
     return pImpl->counts;
 }
 
-int NIBR::Clusterer::getClusterCenterCount() const {
+size_t NIBR::Clusterer::getClusterCenterCount() const {
     return pImpl->centers.size();
 }
 
@@ -141,13 +148,52 @@ void NIBR::Clusterer::updateCenters() {
     
     if (pImpl->centers.empty()) return;
 
+    std::vector<int> toRemove;
+    std::mutex toRemoveMutex;
+
     auto shiftAndCalcBounds = [&](const NIBR::MT::TASK& task) {
         size_t i = task.no;
-        if (pImpl->counts[i] > 0) {
-            pImpl->centers[i] = (pImpl->sums[i] / pImpl->counts[i]).cast<float>();
+        if (pImpl->counts[i] >= pImpl->minCenterSize) {
+            pImpl->centers[i] = (pImpl->sums[i] / double(pImpl->counts[i])).cast<float>();
+        } else {
+            std::lock_guard<std::mutex> lock(toRemoveMutex);
+            toRemove.push_back(i);
         }
     };
     NIBR::MT::MTRUN(static_cast<size_t>(pImpl->centers.size()), "Updating centers", shiftAndCalcBounds);
+
+    // Remove empty clusters
+    removeIdx(pImpl->centers, toRemove);
+    removeIdx(pImpl->counts,  toRemove);
+    removeIdx(pImpl->sums,    toRemove);
+
+    if (pImpl->maxCenterCount < std::numeric_limits<size_t>::max()) {
+
+        // Sort the clusters with respect to their size
+        std::vector<size_t> sorted_indices(pImpl->centers.size());
+        std::iota(sorted_indices.begin(), sorted_indices.end(), 0);
+        std::sort(sorted_indices.begin(), sorted_indices.end(), [&](size_t a, size_t b) {return pImpl->counts[a] > pImpl->counts[b];});
+
+        // Determine max output count
+        size_t maxOut = std::min(pImpl->maxCenterCount,sorted_indices.size());
+
+        // Create temporary copies to make the reordering simple
+        std::vector<Eigen::VectorXf> sorted_centers(maxOut);
+        std::vector<Eigen::VectorXd> sorted_sums(maxOut);
+        std::vector<size_t>          sorted_counts(maxOut);
+
+        for (size_t i = 0; i < maxOut; ++i) {
+            sorted_centers[i]   = pImpl->centers[sorted_indices[i]];
+            sorted_sums[i]      = pImpl->sums[sorted_indices[i]];
+            sorted_counts[i]    = pImpl->counts[sorted_indices[i]];
+        }
+
+        // Replace originals
+        pImpl->centers  = std::move(sorted_centers);
+        pImpl->sums     = std::move(sorted_sums);
+        pImpl->counts   = std::move(sorted_counts);
+        
+    }
 
     // Rebuild the final static KD-Tree for external assignments
     pImpl->cloud.points = &pImpl->centers;
@@ -206,7 +252,7 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
         if (idx != -1) {
             // Assign to existing cluster: Update stats
             pImpl->sums[idx]   += points[i].cast<double>(); // Update the sum of points in the cluster
-            pImpl->counts[idx] += 1.0;                      // Update the count of points in the cluster
+            pImpl->counts[idx]++;                           // Update the count of points in the cluster
             if (sqDistances[i] > pImpl->maxSqDist[idx]) {
                 pImpl->maxSqDist[idx] = sqDistances[i];     // Update the maximum squared distance for this cluster
             }
@@ -368,10 +414,10 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
 
     if (!pImpl->newCenters.empty()) {
 
-        pImpl->centers.insert(pImpl->centers.end(), pImpl->newCenters.begin(), pImpl->newCenters.end());
-        pImpl->sums.insert(pImpl->sums.end(), pImpl->newSums.begin(), pImpl->newSums.end());
-        pImpl->counts.insert(pImpl->counts.end(), pImpl->newCounts.begin(), pImpl->newCounts.end());
-        pImpl->maxSqDist.insert(pImpl->maxSqDist.end(), pImpl->newMaxSqDist.begin(), pImpl->newMaxSqDist.end());
+        pImpl->centers.   insert(pImpl->centers.end(),   pImpl->newCenters.begin(),   pImpl->newCenters.end());
+        pImpl->sums.      insert(pImpl->sums.end(),      pImpl->newSums.begin(),      pImpl->newSums.end());
+        pImpl->counts.    insert(pImpl->counts.end(),    pImpl->newCounts.begin(),    pImpl->newCounts.end());
+        pImpl->maxSqDist. insert(pImpl->maxSqDist.end(), pImpl->newMaxSqDist.begin(), pImpl->newMaxSqDist.end());
 
         pImpl->kdtree->buildIndex();
     }

@@ -1,6 +1,8 @@
 #pragma once
 
 #include <Eigen/Dense>
+#include <cmath>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <vector>
@@ -34,7 +36,7 @@ namespace NIBR
     class Clusterer {
     public:
 
-        Clusterer(int dim, float distanceThreshold, bool shuffle = true);
+        Clusterer(int dim, float distanceThreshold, size_t maxCenterCount = std::numeric_limits<size_t>::max(), size_t minCenterSize = 1, bool shuffle = true);
         ~Clusterer();
         
         Clusterer(const Clusterer&) = delete;
@@ -56,8 +58,8 @@ namespace NIBR
 
         // Getters
         std::vector<Eigen::VectorXf> getClusterCenters()     const;
-        std::vector<double>          getNumberOfElementsInEachCluster()      const;
-        int                          getClusterCenterCount() const;
+        std::vector<size_t>          getNumberOfElementsInEachCluster()      const;
+        size_t                       getClusterCenterCount() const;
 
         // Configuration
         void setCenters(const std::vector<Eigen::VectorXf>& centers); 

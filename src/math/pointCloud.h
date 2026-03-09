@@ -56,7 +56,7 @@ namespace NIBR
 
         // Getters
         std::vector<Eigen::VectorXf> getClusterCenters()     const;
-        std::vector<double>          getClusterCounts()      const;
+        std::vector<double>          getNumberOfElementsInEachCluster()      const;
         int                          getClusterCenterCount() const;
 
         // Configuration

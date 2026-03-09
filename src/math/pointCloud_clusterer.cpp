@@ -11,7 +11,7 @@
 #include <random>
 #include <numeric>
 
-#define DISCOVERYTHRESHOLDSCALE 0.5f
+#define DISCOVERYTHRESHOLDSCALE 1.0f
 #define MAXMINIBATCHSIZE        65536
 
 using namespace NIBR;
@@ -106,7 +106,7 @@ std::vector<Eigen::VectorXf> NIBR::Clusterer::getClusterCenters() const {
     return pImpl->centers;
 }
 
-std::vector<double> NIBR::Clusterer::getClusterCounts() const {
+std::vector<double> NIBR::Clusterer::getNumberOfElementsInEachCluster() const {
     return pImpl->counts;
 }
 
@@ -141,182 +141,13 @@ void NIBR::Clusterer::updateCenters() {
     
     if (pImpl->centers.empty()) return;
 
-    std::vector<float> boundedRadii(pImpl->centers.size(), 0.0f);
-
-    // ---------------------------------------------------------
-    // 1. SHIFT CENTERS & CALCULATE TIGHT BOUNDS
-    // ---------------------------------------------------------
-    for (size_t i = 0; i < pImpl->centers.size(); ++i) {
+    auto shiftAndCalcBounds = [&](const NIBR::MT::TASK& task) {
+        size_t i = task.no;
         if (pImpl->counts[i] > 0) {
-            Eigen::VectorXf target = (pImpl->sums[i] / pImpl->counts[i]).cast<float>();
-            float shift_len = (target - pImpl->centers[i]).norm();
-            float r_true    = std::sqrt(pImpl->maxSqDist[i]);
-            
-            pImpl->centers[i] = target;
-            boundedRadii[i]   = r_true + shift_len; 
+            pImpl->centers[i] = (pImpl->sums[i] / pImpl->counts[i]).cast<float>();
         }
-    }
-
-    // ---------------------------------------------------------
-    // 2. THE SQUEEZE (O(1) Mutating Bounding Ball Agglomeration)
-    // ---------------------------------------------------------
-    float T = pImpl->hardDistanceThreshold;
-    const float twoT = 2.0f * T;
-    float search_radius_sq = twoT * twoT;
-    const float T_eps = T + 1e-5f; // Precision guard
-    
-    bool merged_any = true;
-    
-    while (merged_any) {
-
-        merged_any = false;
-
-        // Track merge progress for early exit
-        size_t starting_center_count  = pImpl->centers.size();
-        size_t merges_this_pass       = 0;
-        
-        // Ensure tree is up to date for neighbor searches
-        pImpl->cloud.points = &pImpl->centers;
-        pImpl->kdtree->buildIndex();
-
-        std::vector<bool> active(pImpl->centers.size(), true);
-        std::vector<bool> locked(pImpl->centers.size(), false); 
-        
-        // Sort indices by count descending (merge into denser cores first)
-        std::vector<size_t> sorted_indices(pImpl->centers.size());
-        std::iota(sorted_indices.begin(), sorted_indices.end(), 0);
-        std::sort(sorted_indices.begin(), sorted_indices.end(), [&](size_t a, size_t b) {
-            return pImpl->counts[a] > pImpl->counts[b];
-        });
-
-        std::vector<nanoflann::ResultItem<uint32_t, float>> ret_matches;
-        ret_matches.reserve(64);
-
-        for (size_t i_idx = 0; i_idx < sorted_indices.size(); ++i_idx) {
-            size_t i = sorted_indices[i_idx];
-            
-            // Skip if absorbed or if it has already moved in this pass
-            if (!active[i] || locked[i]) continue; 
-
-            ret_matches.clear();
-            pImpl->kdtree->radiusSearch(
-                pImpl->centers[i].data(), 
-                search_radius_sq, 
-                ret_matches, 
-                nanoflann::SearchParameters()
-            );
-
-            // The Mutating Bounding Ball for the Group
-            Eigen::VectorXd group_sum    = pImpl->sums[i];
-            double          group_count  = pImpl->counts[i];
-            Eigen::VectorXf group_center = pImpl->centers[i];
-            float           group_radius = boundedRadii[i];
-            
-            std::vector<size_t> absorbed_indices;
-            absorbed_indices.reserve(16);
-
-            for (const auto& match : ret_matches) {
-                size_t j = match.first;
-                
-                if (i == j || !active[j] || locked[j]) continue; 
-
-                // Dynamically recalculate distance because group_center mutates!
-                float r_j   = boundedRadii[j];
-                float limit = twoT - group_radius - r_j;
-                if (limit <= 0.0f)      continue;
-
-                // 1. O(1) EARLY REJECT: Impossible to fit inside 2T diameter    
-                float d2  = (group_center - pImpl->centers[j]).squaredNorm();            
-                if (d2 > limit * limit) continue;
-
-                float d = std::sqrt(d2);
-
-                // 2. O(1) FAST SHIFT CALCULATION (No vector allocation)
-                double total_count = group_count + pImpl->counts[j];
-                float  weight_j    = static_cast<float>(pImpl->counts[j] / total_count);
-                
-                float shift_g = d * weight_j;
-                float shift_j = d - shift_g; 
-
-                float proposed_R_g = group_radius + shift_g;
-                float proposed_r_j = r_j + shift_j;
-
-                // 3. VALIDATE TRIANGLE INEQUALITY
-                if (proposed_R_g <= T_eps && proposed_r_j <= T_eps) {
-                    
-                    // MERGE SUCCESSFUL: Update statistical weights
-                    group_sum   += pImpl->sums[j];
-                    group_count  = total_count;
-                    group_radius = std::max(proposed_R_g, proposed_r_j); 
-                    
-                    // Physically update the center vector for the next neighbor check
-                    group_center = (group_sum / group_count).cast<float>();
-                    
-                    absorbed_indices.push_back(j);
-                    merges_this_pass++;
-
-                    // If the bounding ball is 95% full, further merges are very unlikely.
-                    if (group_radius > 0.95f * T) break;
-                }
-            }
-
-            // 4. FINALIZE THE GROUP
-            if (!absorbed_indices.empty()) {
-                pImpl->centers[i] = group_center;
-                pImpl->sums[i]    = group_sum;
-                pImpl->counts[i]  = group_count;
-                boundedRadii[i]   = group_radius;
-
-                for (size_t j : absorbed_indices) {
-                    active[j] = false;
-                }
-                
-                locked[i] = true; // Protect from cascading phantom reads
-                merged_any = true;
-            }
-        }
-
-        // ---------------------------------------------------------
-        // 3. CLEANUP DELETED CENTERS (In-Place Memory Compaction)
-        // ---------------------------------------------------------
-        if (merged_any) {
-            size_t write_idx = 0;
-            
-            for (size_t read_idx = 0; read_idx < pImpl->centers.size(); ++read_idx) {
-                if (active[read_idx]) {
-                    
-                    if (read_idx != write_idx) {
-                        pImpl->centers[write_idx]   = std::move(pImpl->centers[read_idx]);
-                        pImpl->sums[write_idx]      = std::move(pImpl->sums[read_idx]);
-                        pImpl->counts[write_idx]    = pImpl->counts[read_idx];
-                        boundedRadii[write_idx]     = boundedRadii[read_idx];
-                    }
-                    
-                    // CRITICAL: Always sync maxSqDist to match the final bounded radius
-                    // regardless of whether the element shifted indices or stayed in place.
-                    pImpl->maxSqDist[write_idx] = boundedRadii[write_idx] * boundedRadii[write_idx]; 
-                    
-                    write_idx++;
-                }
-            }
-            
-            // Instantly shrink the vectors without reallocating capacity
-            pImpl->centers.resize(write_idx);
-            pImpl->sums.resize(write_idx);
-            pImpl->counts.resize(write_idx);
-            boundedRadii.resize(write_idx);
-            pImpl->maxSqDist.resize(write_idx);
-            
-            disp(MSG_INFO, "Squeeze iteration reduced centers to: %zu", pImpl->centers.size());
-
-            // Early exit if no significant merging occurred
-            float merge_ratio = static_cast<float>(merges_this_pass) / starting_center_count;
-            if (merge_ratio < 0.005f) {
-                disp(MSG_INFO, "Merge ratio (%f) below 0.5%% threshold. Stopping squeeze early.", merge_ratio);
-                merged_any = false; // This prevents the while loop from running again
-            }
-        }
-    }
+    };
+    NIBR::MT::MTRUN(static_cast<size_t>(pImpl->centers.size()), "Updating centers", shiftAndCalcBounds);
 
     // Rebuild the final static KD-Tree for external assignments
     pImpl->cloud.points = &pImpl->centers;
@@ -327,7 +158,7 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
     
     if (points.empty()) return;
     pImpl->totalProcessed += points.size();
-    disp(MSG_INFO,"Current cluster count: %zu. Adding %zu points. Total point count: %zu",pImpl->centers.size(),points.size(),pImpl->totalProcessed);
+    disp(MSG_INFO,"Adding %zu points. Total point count: %zu",points.size(),pImpl->totalProcessed);
 
     // -----------------------------------------------------
     // PHASE 1: Assign existing cluster centers in parallel
@@ -384,8 +215,6 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
             pImpl->unassignedIndicesBuffer.push_back(i); // Store absolute index
         }
     }
-
-    disp(MSG_INFO,"%d points are far from any cluster. Computing new clusters...",pImpl->unassignedIndicesBuffer.size());
 
     // If there are no unassigned, we are done
     if (pImpl->unassignedIndicesBuffer.empty()) return;
@@ -538,7 +367,6 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
     // -------------------------------------
 
     if (!pImpl->newCenters.empty()) {
-        disp(MSG_INFO,"%d new cluster centers added.",pImpl->newCenters.size());
 
         pImpl->centers.insert(pImpl->centers.end(), pImpl->newCenters.begin(), pImpl->newCenters.end());
         pImpl->sums.insert(pImpl->sums.end(), pImpl->newSums.begin(), pImpl->newSums.end());
@@ -547,5 +375,7 @@ void NIBR::Clusterer::process(const std::vector<Eigen::VectorXf>& points) {
 
         pImpl->kdtree->buildIndex();
     }
+
+    disp(MSG_INFO,"%zu far points found. %zu new cluster centers added. Total cluster count: %zu",pImpl->unassignedIndicesBuffer.size(),pImpl->newCenters.size(),pImpl->centers.size());
     
 }

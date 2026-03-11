@@ -97,6 +97,7 @@ namespace NIBR
             Eigen::MatrixXf solve_affine();
             Eigen::MatrixXf solve_rigid();
             Eigen::MatrixXf solve_rigid(Eigen::MatrixXf l1, Eigen::MatrixXf l2, size_t finDim, Eigen::MatrixXf &save_R, Eigen::VectorXf &save_b);
+            Eigen::MatrixXf solve_rigid(Eigen::MatrixXf l1, Eigen::MatrixXf l2, size_t finDim, Eigen::MatrixXf &save_R);
             void getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, int k);
             void shuffle_l2();
             std::vector<float> getkNNKdTree(int k, int i, const Eigen::MatrixXf &input);
@@ -120,6 +121,7 @@ namespace NIBR
             Eigen::MatrixXf vectorToEigenMatrix(const std::vector<std::vector<float>> &vec);
             std::vector<std::vector<float>> loadTransformFromFile(std::string fileName, size_t size);
             void guessInitialTranslation(Eigen::VectorXf &b_total);
+            void guessInitialTranslation(Eigen::MatrixXf &R_total);
 
         private:
             using KDTree = nanoflann::KDTreeSingleIndexAdaptor

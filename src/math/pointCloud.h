@@ -87,6 +87,7 @@ namespace NIBR
                 bool        guessInitialTranslation = false;
                 size_t      stopAtInliers = std::numeric_limits<size_t>::max();
                 bool        computeFinalInliers = false;
+                bool        useExactThresh = false;
             };
 
             LatentTransformer(std::string l1_fname, std::string l2_fname, size_t streamlineAmount, size_t fileDim, size_t finDim);

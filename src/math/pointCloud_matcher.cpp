@@ -516,7 +516,7 @@ std::vector<std::vector<float>> NIBR::LatentTransformer::loadTransformFromFile(s
                   size * sizeof(float));
     }
 
-    std::cout << "loaded transform from file" << std::endl;
+    disp(MSG_DETAIL, "loaded transform from file");
     return matrix;
 }
 
@@ -543,19 +543,23 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
     bool skipWorseICP = opts.skipWorseICP;
     bool guessInitialTranslation = opts.guessInitialTranslation;
     bool computeFinalInliers = opts.computeFinalInliers;
+    bool useExactThresh = opts.useExactThresh;
     size_t stopAtInliers = opts.stopAtInliers;
 
     size_t bestICP = 0;
 
+    float thresh = thresh_;
+    if(!useExactThresh) {
+        float avgNorm = 0.0f;
+        for (int i = 0; i < this->l2.rows(); ++i)
+            avgNorm += this->l2.row(i).squaredNorm();
+        avgNorm /= this->l2.rows();
 
-    float avgNorm = 0.0f;
-    for (int i = 0; i < this->l2.rows(); ++i)
-        avgNorm += this->l2.row(i).squaredNorm();
-    avgNorm /= this->l2.rows();
+        disp(MSG_DETAIL, "Avgnorm: %f", avgNorm );
 
-    std::cout << "avgnorm: " << avgNorm << std::endl;
-
-    float thresh = thresh_ * avgNorm;
+        thresh = thresh_ * avgNorm;
+    }
+    
 
     size_t thisFinDim = this->finDim;
 
@@ -582,7 +586,7 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
     std::vector<int> bestDistIsBestMT(maxIters, 0);
 
     if(guessInitialTranslation) {
-        std::cout << "b total: " << b_total << std::endl;
+        //std::cout << "b total: " << b_total << std::endl;
         this->guessInitialTranslation(b_total);
         
     }
@@ -593,18 +597,18 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
 
         size_t currentBestICP = 0;
 
-        std::cout << "r total: "  << std::setprecision(9) << R_total << std::endl;
-        std::cout << "b total: "  << std::setprecision(9) << b_total << std::endl;
-        std::cout << "r total before: "  << std::setprecision(9) << R_total_combined << std::endl;
+        //std::cout << "r total: " << R_total << std::endl;
+        //std::cout << "b total: " << b_total << std::endl;
+        //std::cout << "r total before: " << R_total_combined << std::endl;
 
         disp(MSG_INFO, ("Starting ICP iteration " + std::to_string(icp_iter)).c_str());
         if(needToUpdateTree || (icp_iter == 0 && guessInitialTranslation)) {
-            disp(MSG_INFO, ("Updating KD-Tree"));
+            disp(MSG_DETAIL, ("Updating KD-Tree"));
 
             Eigen::MatrixXf l1_transformed = (l1 * R_total.transpose()).rowwise() + b_total.transpose();
-            std::cout << "l1_before: " << l1.row(0) << std::endl;
+            //std::cout << "l1_before: " << l1.row(0) << std::endl;
             l1 = l1_transformed.eval();
-            std::cout << "l1_after: " << l1.row(0) << std::endl;
+            //std::cout << "l1_after: " << l1.row(0) << std::endl;
             update_l1_tree();
             std::vector<std::vector<float>> l1_all_knn;
             for(size_t i = 0; i < streamlineAmount; ++i) {
@@ -618,7 +622,7 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             R_total_combined = R_total * R_total_combined;
             b_total_combined = R_total * b_total_combined + b_total;
 
-            std::cout << "r total after: "  << std::setprecision(9) << R_total_combined << std::endl;
+            //std::cout << "r total after: " << R_total_combined << std::endl;
 
             R_total = Eigen::MatrixXf::Identity(finDim, finDim);
             b_total = Eigen::VectorXf::Zero(finDim);
@@ -674,13 +678,13 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
                 auto duration_sample = std::chrono::duration_cast<std::chrono::milliseconds>(end_sample - start_sample);
                 auto duration_guess = std::chrono::duration_cast<std::chrono::milliseconds>(end_guess - start_guess);
                 auto duration_inliers = std::chrono::duration_cast<std::chrono::milliseconds>(end_inliers - start_inliers);
-                std::cout << "sample duration: " << duration_sample.count() << "ms" << std::endl;
-                std::cout << "guess duration: " << duration_guess.count() << "ms" << std::endl;
-                std::cout << "inliers duration: " << duration_inliers.count() << "ms" << std::endl;
+                disp(MSG_DETAIL, "Sample duration: %d ms", duration_sample.count());
+                disp(MSG_DETAIL, "Guess duration: %d ms", duration_guess.count());
+                disp(MSG_DETAIL, "Inliers duration: %d ms", duration_inliers.count());
             }
 
             if (inliers > bestInliersMT[task.threadId]) {
-                disp(MSG_INFO, ("Found new best " + std::to_string(inliers)).c_str());
+                disp(MSG_DETAIL, ("Found new best " + std::to_string(inliers)).c_str());
                 bestInliersMT[task.threadId] = inliers;
                 best_RMT[task.threadId] = save_R.eval();
                 best_bMT[task.threadId] = save_b.eval();
@@ -705,16 +709,16 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             b_total = best_RMT[biggestIndex] * b_total + best_bMT[biggestIndex];
             needToUpdateTree = true;
         } else if (foundAtleastOne && skipWorseICP && bestICP <= currentBestICP) {
-            std::cout << "currentBestICP >= bestICP" << std::endl;
-            std::cout << currentBestICP << " >= " << bestICP << std::endl;
+            disp(MSG_DETAIL, "currentBestICP >= bestICP");
+            disp(MSG_DETAIL, "%d >= %d", currentBestICP, bestICP);
             auto biggestIndex = std::distance(bestInliersMT.begin(), std::max_element(bestInliersMT.begin(), bestInliersMT.end()));
             R_total = best_RMT[biggestIndex] * R_total;
             b_total = best_RMT[biggestIndex] * b_total + best_bMT[biggestIndex];
             needToUpdateTree = true;
         } else if (foundAtleastOne && skipWorseICP && bestICP > currentBestICP) {
-            std::cout << "Found inliers but worseICP" << std::endl;
-            std::cout << "currentBestICP >= bestICP not true" << std::endl;
-            std::cout << currentBestICP << " >= " << bestICP << " not true"<< std::endl;
+            disp(MSG_DETAIL, "Found inliers but worseICP");
+            disp(MSG_DETAIL, "currentBestICP >= bestICP not true");
+            disp(MSG_DETAIL, "%d >= %d not true", currentBestICP, bestICP);
         }
 
         bestICP = bestICP <= currentBestICP ? currentBestICP : bestICP;
@@ -723,9 +727,9 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             disp(MSG_INFO, ("Updating KD-Tree"));
 
             Eigen::MatrixXf l1_transformed = (l1 * R_total.transpose()).rowwise() + b_total.transpose();
-            std::cout << "l1_before: " << l1.row(0) << std::endl;
+            //std::cout << "l1_before: " << l1.row(0) << std::endl;
             l1 = l1_transformed.eval();
-            std::cout << "l1_after: " << l1.row(0) << std::endl;
+            //std::cout << "l1_after: " << l1.row(0) << std::endl;
             update_l1_tree();
             std::vector<std::vector<float>> l1_all_knn;
             for(size_t i = 0; i < streamlineAmount; ++i) {
@@ -743,9 +747,9 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             disp(MSG_INFO, ("Updating KD-Tree"));
 
             Eigen::MatrixXf l1_transformed = (l1 * R_total.transpose()).rowwise() + b_total.transpose();
-            std::cout << "l1_before: " << l1.row(0) << std::endl;
+            //std::cout << "l1_before: " << l1.row(0) << std::endl;
             l1 = l1_transformed.eval();
-            std::cout << "l1_after: " << l1.row(0) << std::endl;
+            //std::cout << "l1_after: " << l1.row(0) << std::endl;
             update_l1_tree();
             std::vector<std::vector<float>> l1_all_knn;
             for(size_t i = 0; i < streamlineAmount; ++i) {
@@ -777,7 +781,7 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
         disp(MSG_INFO, "Atleast one transformation found. Assuming it's the best one.");
 
         if(opts.outputTransform != "") {
-            NIBR::disp(MSG_INFO, "Writing transformation matrix to disk");
+            NIBR::disp(MSG_DETAIL, "Writing transformation matrix to disk");
             Eigen::MatrixXf T = Eigen::MatrixXf::Identity(this->finDim + 1, this->finDim + 1);
             //T.topLeftCorner(this->finDim, this->finDim) = R_total_combined;
             //T.topRightCorner(this->finDim, 1) = b_total_combined;
@@ -793,10 +797,10 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
                         ofs.write(reinterpret_cast<const char*>(vec.data()), vec.size() * sizeof(float));
                     }
                 ofs.close();
-                disp(MSG_INFO, "Writing transformation matrix finished succesfully.");
+                disp(MSG_DETAIL, "Writing transformation matrix finished succesfully.");
             }
 
-            NIBR::disp(MSG_INFO, "Writing transformation matrix to disk");
+            NIBR::disp(MSG_DETAIL, "Writing transformation matrix to disk");
             Eigen::MatrixXf T_total = Eigen::MatrixXf::Identity(this->finDim + 1, this->finDim + 1);
             T_total.topLeftCorner(this->finDim, this->finDim) = R_total_combined;
             T_total.topRightCorner(this->finDim, 1) = b_total_combined;
@@ -812,7 +816,7 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
                         ofs2.write(reinterpret_cast<const char*>(vec.data()), vec.size() * sizeof(float));
                     }
                 ofs2.close();
-                disp(MSG_INFO, "Writing transformation matrix finished succesfully.");
+                disp(MSG_DETAIL, "Writing transformation matrix finished succesfully.");
             }
         }
         
@@ -838,7 +842,7 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
 
         auto end_count = std::chrono::high_resolution_clock::now();
         auto duration_count = std::chrono::duration_cast<std::chrono::milliseconds>(end_count - start_count);
-        std::cout << "count duration: " << duration_count.count() << "ms" << std::endl;
+        disp(MSG_DETAIL, "Final count duration: %d ms", duration_count.count());
         disp(MSG_INFO, ("Amount of inliers found with the final transformation: " + std::to_string(inliers)).c_str());
 
         
@@ -893,7 +897,6 @@ std::vector<std::vector<float>> NIBR::LatentTransformer::combineDims(std::string
             output[i].push_back(sliced_buffer[i*(this->fileDim - this->finDim) + j]);
         }
     }
-    std::cout << "done output loop" << std::endl;
 
     return output;
 }

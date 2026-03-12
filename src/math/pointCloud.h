@@ -88,6 +88,7 @@ namespace NIBR
                 size_t      stopAtInliers = std::numeric_limits<size_t>::max();
                 bool        computeFinalInliers = false;
                 bool        useExactThresh = false;
+                std::string matchingType = "distance";
             };
 
             LatentTransformer(std::string l1_fname, std::string l2_fname, size_t streamlineAmount, size_t fileDim, size_t finDim);
@@ -98,7 +99,7 @@ namespace NIBR
             Eigen::MatrixXf solve_rigid();
             Eigen::MatrixXf solve_rigid(Eigen::MatrixXf l1, Eigen::MatrixXf l2, size_t finDim, Eigen::MatrixXf &save_R, Eigen::VectorXf &save_b);
             Eigen::MatrixXf solve_rigid(Eigen::MatrixXf l1, Eigen::MatrixXf l2, size_t finDim, Eigen::MatrixXf &save_R);
-            void getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, int k);
+            void getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, int k, std::string matchingType);
             void shuffle_l2();
             std::vector<float> getkNNKdTree(int k, int i, const Eigen::MatrixXf &input);
             std::vector<float> getkNN(int k, int i, const Eigen::MatrixXf &input);
@@ -110,11 +111,17 @@ namespace NIBR
             const Eigen::MatrixXf &get_l2() const {return this->l2;}
             std::vector<std::vector<float>> l1_knn;
             std::vector<std::vector<float>> l2_knn;
+            std::vector<std::vector<size_t>> l1_knn_idx;
+            std::vector<std::vector<size_t>> l2_knn_idx;
             bool usePrecomputedKNN = false;
             void buildKDtrees();
             void update_l1_tree();
             std::vector<float> getkNN_l1(int k, int i) const;
             std::vector<float> getkNN_l2(int k, int i) const;
+            std::vector<size_t> getkNN_l1_idx(int k, int i) const;
+            std::vector<size_t> getkNN_l2_idx(int k, int i) const;
+            void getAllDist_l1(std::vector<std::vector<float>> &dist);
+            void getAllDist_l2(std::vector<std::vector<float>> &dist);
             size_t nearestL2(const Eigen::VectorXf& query, float& dist2) const;
             size_t amountWithinThresh(const Eigen::VectorXf& query, float thresh) const;
             std::vector<std::vector<float>> eigenMatrixToVector(const Eigen::MatrixXf &mat);

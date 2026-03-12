@@ -374,6 +374,64 @@ LatentTransformer::getkNN_l2(int k, int i) const
     return result;
 }
 
+void LatentTransformer::getAllDist_l1(std::vector<std::vector<float>> &dist) 
+{
+    for(size_t i = 0; i < this->l1.rows(); ++i) {
+        for(size_t j = 0; j < this->l1.rows(); ++j) {
+            float thisDist = (l1.row(i) - l1.row(j)).squaredNorm();
+            dist[i][j] = thisDist;
+        }
+    }
+}
+
+void LatentTransformer::getAllDist_l2(std::vector<std::vector<float>> &dist) 
+{
+    for(size_t i = 0; i < this->l2.rows(); ++i) {
+        for(size_t j = 0; j < this->l2.rows(); ++j) {
+            float thisDist = (l2.row(i) - l2.row(j)).squaredNorm();
+            dist[i][j] = thisDist;
+        }
+    }
+}
+
+std::vector<size_t>
+LatentTransformer::getkNN_l1_idx(int k, int i) const
+{
+    std::vector<size_t> indices(k + 1);
+    std::vector<float> dists(k + 1);
+
+    nanoflann::KNNResultSet<float> resultSet(k + 1);
+    resultSet.init(indices.data(), dists.data());
+
+    Eigen::VectorXf query = l1.row(i);
+    index_l1->findNeighbors(
+        resultSet,
+        query.data(),
+        nanoflann::SearchParameters());
+
+
+    return indices;
+}
+
+std::vector<size_t>
+LatentTransformer::getkNN_l2_idx(int k, int i) const
+{
+    std::vector<size_t> indices(k + 1);
+    std::vector<float> dists(k + 1);
+
+    nanoflann::KNNResultSet<float> resultSet(k + 1);
+    resultSet.init(indices.data(), dists.data());
+
+    Eigen::VectorXf query = l2.row(i);
+    index_l2->findNeighbors(
+        resultSet,
+        query.data(),
+        nanoflann::SearchParameters());
+
+
+    return indices;
+}
+
 std::vector<float> NIBR::LatentTransformer::getkNN(int k, int i, const Eigen::MatrixXf &input) {
     std::vector<float> nearestDistances(k, std::numeric_limits<float>::max());
     Eigen::VectorXf thisLine = input.row(i);
@@ -422,7 +480,7 @@ size_t LatentTransformer::amountWithinThresh(const Eigen::VectorXf& query, float
     );
 }
 
-void NIBR::LatentTransformer::getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, int k)
+void NIBR::LatentTransformer::getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, int k, std::string matchingType)
 {
 
     l1_sample.resize(sampleAmount, thisFinDim);
@@ -430,47 +488,56 @@ void NIBR::LatentTransformer::getSample(int sampleAmount, size_t thisFinDim, Eig
 
     std::vector<int> idx1 = randomIndices(l1.rows(), sampleAmount);
 
-    for (int i = 0; i < sampleAmount; ++i)
-    {
-        int i1 = idx1[i];
-        int bestIdx = -1;
-        float bestDist = std::numeric_limits<float>::max();
-        std::vector<float> knn_neighbors_l1;
-        if(this->usePrecomputedKNN)
-            knn_neighbors_l1 = this->l1_knn[i1];
-        else
-            knn_neighbors_l1 = getkNN(k, i1, this->l1);
-        l1_sample.row(i) = l1.row(i1);
+    if(matchingType == "distance"){
+        for (int i = 0; i < sampleAmount; ++i)
+        {
+            int i1 = idx1[i];
+            int bestIdx = -1;
+            float bestDist = std::numeric_limits<float>::max();
+            std::vector<float> knn_neighbors_l1;
+            if(this->usePrecomputedKNN)
+                knn_neighbors_l1 = this->l1_knn[i1];
+            else
+                knn_neighbors_l1 = getkNN(k, i1, this->l1);
+            l1_sample.row(i) = l1.row(i1);
 
-        if(this->usePrecomputedKNN){
-            for(size_t i = 0; i < static_cast<size_t>(l2.rows()); ++i) {
-                std::vector<float> knn_neighbors_l2 = this->l2_knn[i];
-                float sum = 0.0f;
-                for (int h = 0; h < k; ++h) {
-                    float diff = knn_neighbors_l1[h] - knn_neighbors_l2[h];
-                    sum += diff * diff;
-                }
-                if(sum < bestDist) {
-                    bestDist = sum;
-                    bestIdx = i;
-                }
-            }
-        } else {
-            for(size_t i = 0; i < static_cast<size_t>(l2.rows()); ++i) {
-                std::vector<float> knn_neighbors_l2 = getkNN(k, i, this->l2);
-                float sum = 0.0f;
-                for (int h = 0; h < k; ++h) {
-                    float diff = knn_neighbors_l1[h] - knn_neighbors_l2[h];
-                    sum += diff * diff;
-                }
-                if(sum < bestDist) {
-                    bestDist = sum;
-                    bestIdx = i;
-                }
             
+            if(this->usePrecomputedKNN){
+                for(size_t i = 0; i < static_cast<size_t>(l2.rows()); ++i) {
+                    std::vector<float> knn_neighbors_l2 = this->l2_knn[i];
+                    float sum = 0.0f;
+                    for (int h = 0; h < k; ++h) {
+                        float diff = knn_neighbors_l1[h] - knn_neighbors_l2[h];
+                        sum += diff * diff;
+                    }
+                    if(sum < bestDist) {
+                        bestDist = sum;
+                        bestIdx = i;
+                    }
+                }
+            } else {
+                for(size_t i = 0; i < static_cast<size_t>(l2.rows()); ++i) {
+                    std::vector<float> knn_neighbors_l2 = getkNN(k, i, this->l2);
+                    float sum = 0.0f;
+                    for (int h = 0; h < k; ++h) {
+                        float diff = knn_neighbors_l1[h] - knn_neighbors_l2[h];
+                        sum += diff * diff;
+                    }
+                    if(sum < bestDist) {
+                        bestDist = sum;
+                        bestIdx = i;
+                    }
+                
+                }
             }
+            l2_sample.row(i) = l2.row(bestIdx);
+
         }
-        l2_sample.row(i) = l2.row(bestIdx);
+        
+    } else if(matchingType == "matrix") {
+        
+    } else {
+        disp(MSG_FATAL, "Unknown matching type");
     }
 }
 
@@ -591,6 +658,7 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
     bool computeFinalInliers = opts.computeFinalInliers;
     bool useExactThresh = opts.useExactThresh;
     size_t stopAtInliers = opts.stopAtInliers;
+    std::string matchingType = opts.matchingType;
 
     size_t bestICP = 0;
 
@@ -604,6 +672,42 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
         disp(MSG_DETAIL, "Avgnorm: %f", avgNorm );
 
         thresh = thresh_ * avgNorm;
+    }
+
+    if(matchingType == "matrix") {
+        disp(MSG_DETAIL, "Computing distances");
+        //std::vector<std::vector<float>> temp_l2;
+        //temp_l2.resize(this->streamlineAmount, std::vector<float>(this->streamlineAmount));
+        //this->getAllDist_l2(temp_l2);
+        Eigen::MatrixXf adjMatrix = Eigen::MatrixXf::Ones(kNN_k+1, kNN_k+1);
+        adjMatrix.diagonal().setZero();
+        for(size_t i = 0; i < l2.rows(); ++i) {
+            auto nearestIdx = this->getkNN_l2_idx(kNN_k, i);
+
+            std::vector<std::vector<float>> distMatrix;
+            distMatrix.resize(kNN_k+1, std::vector<float>(kNN_k+1));
+
+            std::vector<float> degreeWeights(kNN_k, 0.0);
+            Eigen::MatrixXf degreeMatrix = Eigen::MatrixXf::Zero(kNN_k+1, kNN_k+1);
+
+            for(int ii = 0; ii < kNN_k+1; ++ii) {
+                float distCum = 0.0;
+                for(size_t jj = 0; jj < kNN_k+1; ++jj){
+                    float thisDist = (l2.row(ii) - l2.row(jj)).squaredNorm();
+                    distMatrix[ii][jj] = thisDist;
+                    distCum += thisDist;
+                }
+                degreeWeights[ii] = distCum;
+            }
+
+            std::cout << degreeWeights[0] << std::endl;
+
+            degreeMatrix.diagonal() = Eigen::Map<Eigen::VectorXf>(degreeWeights.data(), degreeWeights.size());
+
+            std::cout << degreeMatrix << std::endl;
+
+
+        }
     }
     
 
@@ -695,7 +799,7 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             auto start_sample = std::chrono::high_resolution_clock::now();
             Eigen::MatrixXf l1_sample;
             Eigen::MatrixXf l2_sample;
-            this->getSample(sampleAmount, thisFinDim, l1_sample, l2_sample, kNN_k);
+            this->getSample(sampleAmount, thisFinDim, l1_sample, l2_sample, kNN_k, matchingType);
             Eigen::MatrixXf save_R;
             Eigen::VectorXf save_b;
             auto end_sample = std::chrono::high_resolution_clock::now();

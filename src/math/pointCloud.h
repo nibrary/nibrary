@@ -129,6 +129,8 @@ namespace NIBR
             std::vector<std::vector<float>> loadTransformFromFile(std::string fileName, size_t size);
             void guessInitialTranslation(Eigen::VectorXf &b_total);
             void guessInitialTranslation(Eigen::MatrixXf &R_total);
+            void updateEigenValues_l1(int k);
+            void updateEigenValues_l2(int k);
 
         private:
             using KDTree = nanoflann::KDTreeSingleIndexAdaptor

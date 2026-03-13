@@ -500,19 +500,33 @@ void NIBR::LatentTransformer::getSample(int sampleAmount, size_t thisFinDim, Eig
             else
                 knn_neighbors_l1 = getkNN(k, i1, this->l1);
             l1_sample.row(i) = l1.row(i1);
-
+            /*
+            std::cout << "l1 size = " << knn_neighbors_l1.size() << " : ";
+            for(float &item : knn_neighbors_l1) {
+                std::cout << item << "\t";
+            }
+            std::cout << std::endl;
+            */
             
+
             if(this->usePrecomputedKNN){
                 for(size_t i = 0; i < static_cast<size_t>(l2.rows()); ++i) {
                     std::vector<float> knn_neighbors_l2 = this->l2_knn[i];
                     float sum = 0.0f;
-                    for (int h = 0; h < k; ++h) {
+                    for (int h = 0; h < knn_neighbors_l1.size(); ++h) {
                         float diff = knn_neighbors_l1[h] - knn_neighbors_l2[h];
                         sum += diff * diff;
                     }
                     if(sum < bestDist) {
                         bestDist = sum;
                         bestIdx = i;
+                        /*
+                        std::cout << "l2 size = " << knn_neighbors_l2.size() << " : ";
+                        for(float &item : knn_neighbors_l2) {
+                            std::cout << item << "\t";
+                        }
+                        std::cout << std::endl;
+                        */
                     }
                 }
             } else {
@@ -643,6 +657,130 @@ void NIBR::LatentTransformer::guessInitialTranslation(Eigen::MatrixXf &R_total) 
     R_total.block(0, this->finDim, this->finDim, 1) = translation;
 }
 
+void NIBR::LatentTransformer::updateEigenValues_l1(int k) {
+    std::vector<std::vector<float>> l1_all_knn(l1.rows());
+    for(size_t i = 0; i < l1.rows(); ++i) {
+        Eigen::MatrixXf adjMatrix = Eigen::MatrixXf::Ones(k+1, k+1);
+        auto nearestIdx = this->getkNN_l1_idx(k, i);
+
+        float sigma = (l1.row(i) - l1.row(nearestIdx.back())).norm();
+
+        Eigen::MatrixXf degreeMatrix = Eigen::MatrixXf::Zero(k+1, k+1);
+
+        for(int ii = 0; ii < k+1; ++ii) {
+            //float distCum = 0.0;
+            for(size_t jj = 0; jj < k+1; ++jj){
+                float thisDist = (l1.row(nearestIdx[ii]) - l1.row(nearestIdx[jj])).squaredNorm();
+                float w = std::exp(-thisDist / (2*sigma*sigma));
+                adjMatrix(ii, jj) = w;
+                //distCum += thisDist;
+            }
+            //degreeWeights[ii] = distCum;
+        }
+
+        //std::cout << "weights[0]: " << degreeWeights[0] << std::endl;
+        //std::cout << "weights.size: " << degreeWeights.size() << std::endl;
+
+        //degreeMatrix.diagonal() = Eigen::Map<Eigen::VectorXf>(degreeWeights.data(), degreeWeights.size());
+
+        Eigen::VectorXf deg = adjMatrix.rowwise().sum();
+        degreeMatrix = deg.asDiagonal();
+
+        //std::cout << "deg matrix:\n" << degreeMatrix << std::endl;
+
+        Eigen::MatrixXf thisLap = degreeMatrix - adjMatrix;
+
+        //std::cout << thisLap.rowwise().sum() << std::endl;
+
+        //std::cout << "lap matrix:\n" << thisLap << std::endl;
+
+        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXf> solver(thisLap);
+
+        Eigen::VectorXf eigenvalues = solver.eigenvalues();
+        //Eigen::MatrixXf eigenvectors = solver.eigenvectors();
+
+        //std::cout << "Eigenvalues:\n" << eigenvalues << std::endl;
+        //std::cout << "Eigenvalues.size: "<< eigenvalues.size() << std::endl;
+        
+        std::vector<float> eigenStdVec(eigenvalues.data(), eigenvalues.data() + eigenvalues.size());
+        //std::cout << i << " | " << eigenStdVec.size() << std::endl;
+        for( float &item : eigenStdVec) {
+            //std::cout << item << "\n";
+        }
+
+        std::vector<float> eigenValuesToCompare;
+        eigenValuesToCompare.push_back(eigenStdVec[1]);
+        eigenValuesToCompare.push_back(eigenStdVec[6]);
+        eigenValuesToCompare.push_back(eigenStdVec[11]);
+        eigenValuesToCompare.push_back(eigenStdVec[18]);
+
+        l1_all_knn[i] = eigenValuesToCompare;
+    }
+    l1_knn = l1_all_knn;
+}
+
+void NIBR::LatentTransformer::updateEigenValues_l2(int k) {
+    std::vector<std::vector<float>> l2_all_knn(l2.rows());
+
+    for(size_t i = 0; i < l2.rows(); ++i) {
+        Eigen::MatrixXf adjMatrix = Eigen::MatrixXf::Ones(k+1, k+1);
+        
+        auto nearestIdx = this->getkNN_l2_idx(k, i);
+
+        float sigma = (l2.row(i) - l2.row(nearestIdx.back())).norm();
+
+        Eigen::MatrixXf degreeMatrix = Eigen::MatrixXf::Zero(k+1, k+1);
+
+        for(int ii = 0; ii < k+1; ++ii) {
+            //float distCum = 0.0;
+            for(size_t jj = 0; jj < k+1; ++jj){
+                float thisDist = (l2.row(nearestIdx[ii]) - l2.row(nearestIdx[jj])).squaredNorm();
+                float w = std::exp(-thisDist / (2*sigma*sigma));
+                adjMatrix(ii, jj) = w;
+            }
+            //degreeWeights[ii] = distCum;
+        }
+
+        //std::cout << "weights[0]: " << degreeWeights[0] << std::endl;
+        //std::cout << "weights.size: " << degreeWeights.size() << std::endl;
+
+        Eigen::VectorXf deg = adjMatrix.rowwise().sum();
+        degreeMatrix = deg.asDiagonal();
+
+        //std::cout << "deg matrix:\n" << degreeMatrix << std::endl;
+
+        Eigen::MatrixXf thisLap = degreeMatrix - adjMatrix;
+
+        //std::cout << thisLap.rowwise().sum() << std::endl;
+
+        //std::cout << "lap matrix:\n" << thisLap << std::endl;
+
+        Eigen::SelfAdjointEigenSolver<Eigen::MatrixXf> solver(thisLap);
+
+        Eigen::VectorXf eigenvalues = solver.eigenvalues();
+        //Eigen::MatrixXf eigenvectors = solver.eigenvectors();
+
+        //std::cout << "Eigenvalues:\n" << eigenvalues << std::endl;
+        //std::cout << "Eigenvalues.size: "<< eigenvalues.size() << std::endl;
+        
+        std::vector<float> eigenStdVec(eigenvalues.data(), eigenvalues.data() + eigenvalues.size());
+        //std::cout << i << " | " << eigenStdVec.size() << std::endl;
+        for( float &item : eigenStdVec) {
+            //std::cout << item << "\n";
+        }
+
+        std::vector<float> eigenValuesToCompare;
+        eigenValuesToCompare.push_back(eigenStdVec[1]);
+        eigenValuesToCompare.push_back(eigenStdVec[6]);
+        eigenValuesToCompare.push_back(eigenStdVec[11]);
+        eigenValuesToCompare.push_back(eigenStdVec[18]);
+
+        l2_all_knn[i] = eigenValuesToCompare;
+    }
+
+    l2_knn = l2_all_knn;
+}
+
 
 std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::matchStreamlines(MatchStreamlineOpts opts) {
 
@@ -676,133 +814,10 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
 
     if(matchingType == "matrix") {
         disp(MSG_DETAIL, "Computing distances");
-        //std::vector<std::vector<float>> temp_l2;
-        //temp_l2.resize(this->streamlineAmount, std::vector<float>(this->streamlineAmount));
-        //this->getAllDist_l2(temp_l2);
         
-        std::vector<std::vector<float>> l1_all_knn(l1.rows());
-        std::vector<std::vector<float>> l2_all_knn(l2.rows());
+        this->updateEigenValues_l1(kNN_k);
+        this->updateEigenValues_l2(kNN_k);
         
-        //std::cout << "knnk+1 = " << kNN_k+1 << std::endl;
-
-        for(size_t i = 0; i < l2.rows(); ++i) {
-            Eigen::MatrixXf adjMatrix = Eigen::MatrixXf::Ones(kNN_k+1, kNN_k+1);
-            
-            auto nearestIdx = this->getkNN_l2_idx(kNN_k, i);
-
-            float sigma = (l2.row(i) - l2.row(nearestIdx.back())).norm();
-
-            std::vector<float> degreeWeights(kNN_k+1, 0.0);
-            Eigen::MatrixXf degreeMatrix = Eigen::MatrixXf::Zero(kNN_k+1, kNN_k+1);
-
-            for(int ii = 0; ii < kNN_k+1; ++ii) {
-                //float distCum = 0.0;
-                for(size_t jj = 0; jj < kNN_k+1; ++jj){
-                    float thisDist = (l2.row(nearestIdx[ii]) - l2.row(nearestIdx[jj])).squaredNorm();
-                    float w = std::exp(-thisDist / (2*sigma*sigma));
-                    adjMatrix(ii, jj) = w;
-                }
-                //degreeWeights[ii] = distCum;
-            }
-
-            //std::cout << "weights[0]: " << degreeWeights[0] << std::endl;
-            //std::cout << "weights.size: " << degreeWeights.size() << std::endl;
-
-            Eigen::VectorXf deg = adjMatrix.rowwise().sum();
-            degreeMatrix = deg.asDiagonal();
-
-            //std::cout << "deg matrix:\n" << degreeMatrix << std::endl;
-
-            Eigen::MatrixXf thisLap = degreeMatrix - adjMatrix;
-
-            //std::cout << thisLap.rowwise().sum() << std::endl;
-
-            //std::cout << "lap matrix:\n" << thisLap << std::endl;
-
-            Eigen::SelfAdjointEigenSolver<Eigen::MatrixXf> solver(thisLap);
-
-            Eigen::VectorXf eigenvalues = solver.eigenvalues();
-            Eigen::MatrixXf eigenvectors = solver.eigenvectors();
-
-            //std::cout << "Eigenvalues:\n" << eigenvalues << std::endl;
-            //std::cout << "Eigenvalues.size: "<< eigenvalues.size() << std::endl;
-            
-            std::vector<float> eigenStdVec(eigenvalues.data(), eigenvalues.data() + eigenvalues.size());
-            //std::cout << i << " | " << eigenStdVec.size() << std::endl;
-            for( float &item : eigenStdVec) {
-                //std::cout << item << "\n";
-            }
-
-            std::vector<float> eigenValuesToCompare;
-            eigenValuesToCompare.push_back(eigenStdVec[1]);
-            eigenValuesToCompare.push_back(eigenStdVec[6]);
-            eigenValuesToCompare.push_back(eigenStdVec[11]);
-            eigenValuesToCompare.push_back(eigenStdVec[18]);
-
-            l2_all_knn[i] = eigenValuesToCompare;
-        }
-
-        for(size_t i = 0; i < l1.rows(); ++i) {
-            Eigen::MatrixXf adjMatrix = Eigen::MatrixXf::Ones(kNN_k+1, kNN_k+1);
-            auto nearestIdx = this->getkNN_l1_idx(kNN_k, i);
-
-            float sigma = (l1.row(i) - l1.row(nearestIdx.back())).norm();
-
-            std::vector<float> degreeWeights(kNN_k+1, 0.0);
-            Eigen::MatrixXf degreeMatrix = Eigen::MatrixXf::Zero(kNN_k+1, kNN_k+1);
-
-            for(int ii = 0; ii < kNN_k+1; ++ii) {
-                //float distCum = 0.0;
-                for(size_t jj = 0; jj < kNN_k+1; ++jj){
-                    float thisDist = (l1.row(nearestIdx[ii]) - l1.row(nearestIdx[jj])).squaredNorm();
-                    float w = std::exp(-thisDist / (2*sigma*sigma));
-                    adjMatrix(ii, jj) = w;
-                    //distCum += thisDist;
-                }
-                //degreeWeights[ii] = distCum;
-            }
-
-            //std::cout << "weights[0]: " << degreeWeights[0] << std::endl;
-            //std::cout << "weights.size: " << degreeWeights.size() << std::endl;
-
-            //degreeMatrix.diagonal() = Eigen::Map<Eigen::VectorXf>(degreeWeights.data(), degreeWeights.size());
-
-            Eigen::VectorXf deg = adjMatrix.rowwise().sum();
-            degreeMatrix = deg.asDiagonal();
-
-            //std::cout << "deg matrix:\n" << degreeMatrix << std::endl;
-
-            Eigen::MatrixXf thisLap = degreeMatrix - adjMatrix;
-
-            //std::cout << thisLap.rowwise().sum() << std::endl;
-
-            //std::cout << "lap matrix:\n" << thisLap << std::endl;
-
-            Eigen::SelfAdjointEigenSolver<Eigen::MatrixXf> solver(thisLap);
-
-            Eigen::VectorXf eigenvalues = solver.eigenvalues();
-            Eigen::MatrixXf eigenvectors = solver.eigenvectors();
-
-            //std::cout << "Eigenvalues:\n" << eigenvalues << std::endl;
-            //std::cout << "Eigenvalues.size: "<< eigenvalues.size() << std::endl;
-            
-            std::vector<float> eigenStdVec(eigenvalues.data(), eigenvalues.data() + eigenvalues.size());
-            //std::cout << i << " | " << eigenStdVec.size() << std::endl;
-            for( float &item : eigenStdVec) {
-                //std::cout << item << "\n";
-            }
-
-            std::vector<float> eigenValuesToCompare;
-            eigenValuesToCompare.push_back(eigenStdVec[1]);
-            eigenValuesToCompare.push_back(eigenStdVec[6]);
-            eigenValuesToCompare.push_back(eigenStdVec[11]);
-            eigenValuesToCompare.push_back(eigenStdVec[18]);
-
-            l1_all_knn[i] = eigenStdVec;
-        }
-
-        l1_knn = l1_all_knn;
-        l2_knn = l2_all_knn;
 
 
         usePrecomputedKNN = true;
@@ -886,12 +901,17 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             l1 = l1_transformed.eval();
             //std::cout << "l1_after: " << l1.row(0) << std::endl;
             update_l1_tree();
-            std::vector<std::vector<float>> l1_all_knn;
-            for(size_t i = 0; i < streamlineAmount; ++i) {
-                auto l1_knn = getkNN_l1(kNN_k, i);
-                l1_all_knn.push_back(l1_knn);
+            if(matchingType == "distance") {
+                std::vector<std::vector<float>> l1_all_knn;
+                for(size_t i = 0; i < streamlineAmount; ++i) {
+                    auto l1_knn = getkNN_l1(kNN_k, i);
+                    l1_all_knn.push_back(l1_knn);
+                }
+                l1_knn = l1_all_knn;
+            } else if (matchingType == "matrix") {
+                updateEigenValues_l1(kNN_k);
             }
-            l1_knn = l1_all_knn;
+            
 
             
 
@@ -1010,15 +1030,22 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             l1 = l1_transformed.eval();
             //std::cout << "l1_after: " << l1.row(0) << std::endl;
             update_l1_tree();
-            std::vector<std::vector<float>> l1_all_knn;
-            for(size_t i = 0; i < streamlineAmount; ++i) {
-                auto l1_knn = getkNN_l1(kNN_k, i);
-                l1_all_knn.push_back(l1_knn);
-            }
-            l1_knn = l1_all_knn;
-            T_total_combined = T_current * T_total_combined;
+            if(matchingType == "distance") {
+                std::vector<std::vector<float>> l1_all_knn;
+                for(size_t i = 0; i < streamlineAmount; ++i) {
+                    auto l1_knn = getkNN_l1(kNN_k, i);
+                    l1_all_knn.push_back(l1_knn);
+                }
+                l1_knn = l1_all_knn;
+                T_total_combined = T_current * T_total_combined;
             
+            
+            } else if(matchingType == "matrix") {
+                updateEigenValues_l1(kNN_k);
+            }
+
             break;
+            
         }
         if(icp_iter >= icpIters){
             disp(MSG_INFO, ("Updating KD-Tree"));
@@ -1030,12 +1057,17 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::LatentTransformer::
             l1 = l1_transformed.eval();
             //std::cout << "l1_after: " << l1.row(0) << std::endl;
             update_l1_tree();
-            std::vector<std::vector<float>> l1_all_knn;
-            for(size_t i = 0; i < streamlineAmount; ++i) {
-                auto l1_knn = getkNN_l1(kNN_k, i);
-                l1_all_knn.push_back(l1_knn);
+            if(matchingType == "distance") {
+                std::vector<std::vector<float>> l1_all_knn;
+                for(size_t i = 0; i < streamlineAmount; ++i) {
+                    auto l1_knn = getkNN_l1(kNN_k, i);
+                    l1_all_knn.push_back(l1_knn);
+                }
+                l1_knn = l1_all_knn;
+            } else if (matchingType == "matrix") {
+                updateEigenValues_l1(kNN_k);
             }
-            l1_knn = l1_all_knn;
+            
             T_total_combined = T_current * T_total_combined;
         }
     } while ( icp_iter < icpIters);

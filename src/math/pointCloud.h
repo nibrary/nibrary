@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 #include <vector>
+#include "math/randomThings.h"
 #include "nanoflann/nanoflann.hpp"
 
 namespace NIBR
@@ -69,8 +70,7 @@ namespace NIBR
         Impl* pImpl;
     };
 
-    // LatentTransformer class for transforming latent space data
-    class LatentTransformer {
+    class PointCloudMatcher {
         
         public:
 
@@ -86,53 +86,34 @@ namespace NIBR
                 bool        skipWorseICP = false;
                 bool        guessInitialTranslation = false;
                 size_t      stopAtInliers = std::numeric_limits<size_t>::max();
-                bool        computeFinalInliers = false;
                 bool        useExactThresh = false;
                 std::string matchingType = "distance";
             };
 
-            LatentTransformer(std::string l1_fname, std::string l2_fname, size_t streamlineAmount, size_t fileDim, size_t finDim);
-            ~LatentTransformer();
+            PointCloudMatcher(Eigen::MatrixXf &source, Eigen::MatrixXf &target);
+            PointCloudMatcher(Eigen::MatrixXf &source, Eigen::MatrixXf &target, MatchStreamlineOpts opts);
+            ~PointCloudMatcher();
 
-            Eigen::MatrixXf load_bin(const std::string& path, int rows, int realSize, int cols);
-            Eigen::MatrixXf solve_affine();
-            Eigen::MatrixXf solve_rigid();
-            Eigen::MatrixXf solve_rigid(Eigen::MatrixXf l1, Eigen::MatrixXf l2, size_t finDim, Eigen::MatrixXf &save_R, Eigen::VectorXf &save_b);
-            Eigen::MatrixXf solve_rigid(Eigen::MatrixXf l1, Eigen::MatrixXf l2, size_t finDim, Eigen::MatrixXf &save_R);
-            void getSample(int sampleAmount, size_t thisFinDim, Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, int k, std::string matchingType);
-            void shuffle_l2();
-            std::vector<float> getkNNKdTree(int k, int i, const Eigen::MatrixXf &input);
-            std::vector<float> getkNN(int k, int i, const Eigen::MatrixXf &input);
-            std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(MatchStreamlineOpts opts);
-            std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(std::vector<std::vector<float>> transformVector);
-            std::tuple<std::vector<int>, std::vector<float>, bool> matchStreamlines(std::vector<std::vector<float>> transformVector, std::vector<size_t> indicesToGet);
-            std::vector<std::vector<float>> combineDims(std::string l1_fname, std::vector<std::vector<float>> transformed);
-            const Eigen::MatrixXf &get_l1() const {return this->l1;}
-            const Eigen::MatrixXf &get_l2() const {return this->l2;}
-            std::vector<std::vector<float>> l1_knn;
-            std::vector<std::vector<float>> l2_knn;
-            std::vector<std::vector<size_t>> l1_knn_idx;
-            std::vector<std::vector<size_t>> l2_knn_idx;
-            bool usePrecomputedKNN = false;
-            void buildKDtrees();
-            void update_l1_tree();
-            std::vector<float> getkNN_l1(int k, int i) const;
-            std::vector<float> getkNN_l2(int k, int i) const;
-            std::vector<size_t> getkNN_l1_idx(int k, int i) const;
-            std::vector<size_t> getkNN_l2_idx(int k, int i) const;
-            void getAllDist_l1(std::vector<std::vector<float>> &dist);
-            void getAllDist_l2(std::vector<std::vector<float>> &dist);
-            size_t nearestL2(const Eigen::VectorXf& query, float& dist2) const;
-            size_t amountWithinThresh(const Eigen::VectorXf& query, float thresh) const;
-            std::vector<std::vector<float>> eigenMatrixToVector(const Eigen::MatrixXf &mat);
-            Eigen::MatrixXf vectorToEigenMatrix(const std::vector<std::vector<float>> &vec);
-            std::vector<std::vector<float>> loadTransformFromFile(std::string fileName, size_t size);
-            void guessInitialTranslation(Eigen::VectorXf &b_total);
-            void guessInitialTranslation(Eigen::MatrixXf &R_total);
-            void updateEigenValues_l1(int k);
-            void updateEigenValues_l2(int k);
+            std::tuple<std::vector<int>, std::vector<float>, bool> runMatcher();
+            
+            
 
         private:
+
+            void getSample(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample);
+            void updateEigenValues_l1();
+            void updateEigenValues_l2();
+            void updateDistanceSpectrum_l1();
+            void updateDistanceSpectrum_l2();
+            void update_l1_tree();
+            std::vector<size_t> getkNN_idx_l1(int i) const;
+            std::vector<size_t> getkNN_idx_l2(int i) const;
+            std::vector<float> getkNN_dist_l1(int i) const;
+            std::vector<float> getkNN_dist_l2(int i) const;
+            size_t nearestL2(const Eigen::VectorXf& query, float& dist2) const;
+            void buildKDtrees();
+            void guessInitialTranslation(Eigen::VectorXf &translationVector);
+
             using KDTree = nanoflann::KDTreeSingleIndexAdaptor
                     <nanoflann::L2_Simple_Adaptor
                     <float, EigenMatrixNanoflannAdaptor>,
@@ -140,14 +121,19 @@ namespace NIBR
                     >;
             Eigen::MatrixXf l1;
             Eigen::MatrixXf l2;
-            size_t fileDim;
-            size_t finDim;
-            size_t streamlineAmount;
+            size_t pointSize;
+            size_t pointCloudSize;
+            MatchStreamlineOpts givenOpts;
             std::unique_ptr<EigenMatrixNanoflannAdaptor> adaptor_l1;
             std::unique_ptr<EigenMatrixNanoflannAdaptor> adaptor_l2;
 
             std::unique_ptr<KDTree> index_l1;
             std::unique_ptr<KDTree> index_l2;
+
+            std::vector<std::vector<float>> l1_knn;
+            std::vector<std::vector<float>> l2_knn;
+
+            RandomDoer rng;
             
     };
 

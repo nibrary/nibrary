@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <random>
 #include <string>
 #include <vector>
 #include "math/randomThings.h"
@@ -82,12 +83,13 @@ namespace NIBR
                 int         knnk = 10;
                 int         stopIterStreak = std::numeric_limits<int>::max();
                 int         icpIters = 10;
-                std::string outputTransform = "";
                 bool        skipWorseICP = false;
                 bool        guessInitialTranslation = false;
                 size_t      stopAtInliers = std::numeric_limits<size_t>::max();
                 bool        useExactThresh = false;
                 std::string matchingType = "distance";
+                std::vector<size_t> eigenValuesToUse = {0,1,2};
+                std::string matrixType = "rigid";
             };
 
             PointCloudMatcher(Eigen::MatrixXf &source, Eigen::MatrixXf &target);
@@ -100,19 +102,20 @@ namespace NIBR
 
         private:
 
-            void getSample(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample);
+            void getSample(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, std::mt19937 &rng);
             void updateEigenValues_l1();
             void updateEigenValues_l2();
             void updateDistanceSpectrum_l1();
             void updateDistanceSpectrum_l2();
+            void updateSpectra(bool includeL2 = true);
             void update_l1_tree();
             std::vector<size_t> getkNN_idx_l1(int i) const;
             std::vector<size_t> getkNN_idx_l2(int i) const;
             std::vector<float> getkNN_dist_l1(int i) const;
             std::vector<float> getkNN_dist_l2(int i) const;
-            size_t nearestL2(const Eigen::VectorXf& query, float& dist2) const;
+            size_t queryL2Tree(const Eigen::VectorXf& query, float& dist2) const;
             void buildKDtrees();
-            void guessInitialTranslation(Eigen::VectorXf &translationVector);
+            //void guessInitialTranslation(Eigen::VectorXf &translationVector);
 
             using KDTree = nanoflann::KDTreeSingleIndexAdaptor
                     <nanoflann::L2_Simple_Adaptor
@@ -121,7 +124,7 @@ namespace NIBR
                     >;
             Eigen::MatrixXf l1;
             Eigen::MatrixXf l2;
-            size_t pointSize;
+            size_t pointCloudDim;
             size_t pointCloudSize;
             MatchStreamlineOpts givenOpts;
             std::unique_ptr<EigenMatrixNanoflannAdaptor> adaptor_l1;
@@ -133,7 +136,7 @@ namespace NIBR
             std::vector<std::vector<float>> l1_knn;
             std::vector<std::vector<float>> l2_knn;
 
-            RandomDoer rng;
+            std::vector<std::mt19937> rngVector;
             
     };
 

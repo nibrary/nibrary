@@ -28,6 +28,12 @@ namespace NIBR
             Translation = Eigen::RowVectorXf::Zero(3);
         }
 
+        ND_Transformation(size_t D) {
+            type = TransformType::Rigid;
+            Linear = Eigen::MatrixXf::Identity(D, D);
+            Translation = Eigen::RowVectorXf::Zero(D);
+        }
+
         // ====================================================================
         // 1. CORE OPERATIONS
         // ====================================================================
@@ -39,10 +45,16 @@ namespace NIBR
 
         // Combine (Multiply) this transformation with another one.
         // Useful for accumulating transforms inside an ICP loop!
-        ND_Transformation combine(const ND_Transformation& previous) const {
+        ND_Transformation combinePrev(const ND_Transformation& previous) const {
             Eigen::MatrixXf H_this = this->toHomogeneous();
             Eigen::MatrixXf H_prev = previous.toHomogeneous();
             return fromHomogeneous(H_this * H_prev);
+        }
+
+        ND_Transformation combineNext(const ND_Transformation& next) const {
+            Eigen::MatrixXf H_this = this->toHomogeneous();
+            Eigen::MatrixXf H_next = next.toHomogeneous();
+            return fromHomogeneous(H_next * H_this);
         }
 
         // ====================================================================

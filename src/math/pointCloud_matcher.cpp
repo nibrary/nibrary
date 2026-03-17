@@ -72,7 +72,7 @@ Eigen::MatrixXf NIBR::LatentTransformer::load_bin(const std::string& path, int r
 NIBR::PointCloudMatcher::PointCloudMatcher(Eigen::MatrixXf &source, Eigen::MatrixXf &target) {
     this->l1 = source;
     this->l2 = target;
-    this->pointSize = source.cols();
+    this->pointCloudDim = source.cols();
     this->pointCloudSize = source.rows();
     this->buildKDtrees();
 }
@@ -80,7 +80,7 @@ NIBR::PointCloudMatcher::PointCloudMatcher(Eigen::MatrixXf &source, Eigen::Matri
 NIBR::PointCloudMatcher::PointCloudMatcher(Eigen::MatrixXf &source, Eigen::MatrixXf &target, MatchStreamlineOpts opts) {
     this->l1 = source;
     this->l2 = target;
-    this->pointSize = source.cols();
+    this->pointCloudDim = source.cols();
     this->pointCloudSize = source.rows();
     this->givenOpts = opts;
     this->buildKDtrees();
@@ -168,7 +168,7 @@ Eigen::MatrixXf NIBR::LatentTransformer::solve_rigid(Eigen::MatrixXf l1, Eigen::
 }
 */
 
-std::vector<int> randomIndices(int maxSize, int k, std::mt19937 gen) {
+std::vector<int> randomIndices(int maxSize, int k, std::mt19937 &gen) {
     std::unordered_set<int> chosen;
     std::uniform_int_distribution<int> dist(0, maxSize - 1);
 
@@ -300,7 +300,7 @@ std::vector<size_t> PointCloudMatcher::getkNN_idx_l2(int i) const
     return indices;
 }
 
-size_t PointCloudMatcher::nearestL2(const Eigen::VectorXf& query, float& dist2) const
+size_t PointCloudMatcher::queryL2Tree(const Eigen::VectorXf& query, float& dist2) const
 {
     size_t ret_index;
     nanoflann::KNNResultSet<float> resultSet(1);
@@ -316,13 +316,13 @@ size_t PointCloudMatcher::nearestL2(const Eigen::VectorXf& query, float& dist2) 
 }
 
 
-void NIBR::PointCloudMatcher::getSample(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample)
+void NIBR::PointCloudMatcher::getSample(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, std::mt19937 &rng)
 {
 
-    l1_sample.resize(this->givenOpts.sampleAmount, this->pointSize);
-    l2_sample.resize(this->givenOpts.sampleAmount, this->pointSize);
+    l1_sample.resize(this->givenOpts.sampleAmount, this->pointCloudDim);
+    l2_sample.resize(this->givenOpts.sampleAmount, this->pointCloudDim);
 
-    std::vector<int> idx1 = randomIndices(l1.rows(), this->givenOpts.sampleAmount, this->rng.getGen());
+    std::vector<int> idx1 = randomIndices(l1.rows(), this->givenOpts.sampleAmount, rng);
 
     if(this->givenOpts.matchingType == "distance" || this->givenOpts.matchingType == "eigen"){
         for (int i = 0; i < this->givenOpts.sampleAmount; ++i)
@@ -479,10 +479,9 @@ void NIBR::PointCloudMatcher::updateEigenValues_l1() {
         std::vector<float> eigenStdVec(eigenvalues.data(), eigenvalues.data() + eigenvalues.size());
 
         std::vector<float> eigenValuesToCompare;
-        eigenValuesToCompare.push_back(eigenStdVec[1]);
-        eigenValuesToCompare.push_back(eigenStdVec[6]);
-        eigenValuesToCompare.push_back(eigenStdVec[11]);
-        eigenValuesToCompare.push_back(eigenStdVec[18]);
+        for(size_t i = 0; i < this->givenOpts.eigenValuesToUse.size(); ++i){
+            eigenValuesToCompare.push_back(eigenStdVec[this->givenOpts.eigenValuesToUse[i]]);
+        }
 
         l1_all_knn[i] = eigenValuesToCompare;
     }
@@ -521,10 +520,9 @@ void NIBR::PointCloudMatcher::updateEigenValues_l2() {
         std::vector<float> eigenStdVec(eigenvalues.data(), eigenvalues.data() + eigenvalues.size());
 
         std::vector<float> eigenValuesToCompare;
-        eigenValuesToCompare.push_back(eigenStdVec[1]);
-        eigenValuesToCompare.push_back(eigenStdVec[6]);
-        eigenValuesToCompare.push_back(eigenStdVec[11]);
-        eigenValuesToCompare.push_back(eigenStdVec[18]);
+        for(size_t i = 0; i < this->givenOpts.eigenValuesToUse.size(); ++i){
+            eigenValuesToCompare.push_back(eigenStdVec[this->givenOpts.eigenValuesToUse[i]]);
+        }
 
         l2_all_knn[i] = eigenValuesToCompare;
     }
@@ -550,6 +548,21 @@ void NIBR::PointCloudMatcher::updateDistanceSpectrum_l2() {
     this->l2_knn = l2_all_knn;
 }
 
+void NIBR::PointCloudMatcher::updateSpectra(bool includeL2) {
+    if(this->givenOpts.matchingType == "eigen") {
+        this->updateEigenValues_l1();
+        if(includeL2) this->updateEigenValues_l2();
+    } 
+    else if(this->givenOpts.matchingType == "distance") {
+        this->updateDistanceSpectrum_l1();
+        if(includeL2) this->updateDistanceSpectrum_l2();
+    } 
+    else {
+        disp(MSG_FATAL, "Unknown matching type.");
+    }
+}
+
+/*
 void NIBR::PointCloudMatcher::guessInitialTranslation(Eigen::VectorXf &translationVector) {
     Eigen::VectorXf centroid_l1 = l1.colwise().mean().transpose();
     Eigen::VectorXf centroid_l2 = l2.colwise().mean().transpose();
@@ -557,8 +570,15 @@ void NIBR::PointCloudMatcher::guessInitialTranslation(Eigen::VectorXf &translati
     Eigen::VectorXf translation = centroid_l2 - centroid_l1;
     translationVector = translation;
 }
+*/
 
-
+/*
+Runs the pointcloud matching algorithm. 
+Returns a tuple with:
+vector<int> with indices of the matches
+vector<float> with the distances of the matches
+bool telling if a transformation was found at all
+*/
 std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::runMatcher() {
 
     
@@ -577,37 +597,36 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::
     Eigen::MatrixXf backUpL1 = this->l1;
     std::vector<NIBR::ND_Transformation> appliedTransforms;
 
-    Eigen::VectorXf guessedTranslation;
-    this->guessInitialTranslation(guessedTranslation);
-    disp(MSG_DETAIL, "Initial translation guessed");
-    
+    NIBR::ND_Transformation initialTransform(this->pointCloudDim);
 
-    NIBR::ND_Transformation initialTransform;
-    initialTransform.Translation = guessedTranslation;
-    initialTransform.Linear = Eigen::MatrixXf::Identity(this->pointCloudSize, this->pointCloudSize);
-    Eigen::MatrixXf l1_transformed = initialTransform.apply(this->l1);
+    if(this->givenOpts.guessInitialTranslation) {
+        //Eigen::VectorXf guessedTranslation;
+        //this->guessInitialTranslation(guessedTranslation);
+        //initialTransform.Translation = guessedTranslation;
+        initialTransform = NIBR::alignPrincipalAxes(this->l1, this->l2);
+        Eigen::MatrixXf l1_transformed = initialTransform.apply(this->l1);
+        l1 = l1_transformed.eval();
+        update_l1_tree();
+        disp(MSG_DETAIL, "Initial translation guessed and applied");
+    }
+    
     appliedTransforms.push_back(initialTransform);
-    l1 = l1_transformed.eval();
-    disp(MSG_DETAIL, "Initial translation applied");
+
+    //std::cout << "initialTransform rows,cols: "<< appliedTransforms[0].Linear.rows() << ", " << appliedTransforms[0].Linear.cols() << std::endl;
 
     //Initialize eigen values or distance spectrum
     disp(MSG_DETAIL, "Computing spectra");
-    if(this->givenOpts.matchingType == "eigen") {
-        this->updateEigenValues_l1();
-        this->updateEigenValues_l2();
-    } else if(this->givenOpts.matchingType == "distance") {
-        
-        this->updateDistanceSpectrum_l1();
-        this->updateDistanceSpectrum_l2();
-        
-    } else {
-        disp(MSG_FATAL, "Unknown matching type.");
-    }
-     disp(MSG_DETAIL, "Finished computing spectra.");
+    this->updateSpectra();
+    disp(MSG_DETAIL, "Finished computing spectra.");
 
 
     std::vector<int> thisIdx(this->pointCloudSize, -1);
     std::vector<float> thisDist(this->pointCloudSize, std::numeric_limits<float>::max());
+    
+    for(int i = 0; i < MT::MAXNUMBEROFTHREADS(); ++i) {
+        RandomDoer rng;
+        rngVector.push_back(rng.getGen());
+    }
 
 
     bool foundAtleastOne = false;
@@ -635,49 +654,46 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::
         std::vector<NIBR::ND_Transformation> bestTransformsByThread(MT::MAXNUMBEROFTHREADS());
 
         auto ransac_run = [&](const NIBR::MT::TASK& task)->void{ 
+
+            // Start skipping if haven't found anything in x iterations
+            if(currentStreak > givenOpts.stopIterStreak){
+                return;
+            }
             
-            auto start_sample = std::chrono::high_resolution_clock::now();
             Eigen::MatrixXf l1_sample;
             Eigen::MatrixXf l2_sample;
-            this->getSample(l1_sample, l2_sample);
-            auto end_sample = std::chrono::high_resolution_clock::now();
-
-            auto start_guess = std::chrono::high_resolution_clock::now();
-
-            auto guessTransform = NIBR::alignSimilarity(l1_sample, l2_sample);
-            auto end_guess = std::chrono::high_resolution_clock::now();
+            this->getSample(l1_sample, l2_sample, rngVector[task.threadId]);
+            ND_Transformation guessTransform;
+            if(givenOpts.matrixType == "rigid"){
+                guessTransform = NIBR::alignSimilarity(l1_sample, l2_sample);
+            } else {
+                guessTransform = NIBR::alignAffine(l1_sample,l2_sample);
+            }
+            
             size_t inliers = 0;
 
-            auto start_inliers = std::chrono::high_resolution_clock::now();
             Eigen::MatrixXf guessedMatrix = guessTransform.apply(this->l1);
             for(int i = 0; i < guessedMatrix.rows(); ++i) {
                 Eigen::VectorXf y = guessedMatrix.row(i);
                 float nearestDist;
-                this->nearestL2(y, nearestDist);
+                this->queryL2Tree(y, nearestDist);
                 if (nearestDist < thresh) {
                     inliers++;
                 }
                     
-            }
-            auto end_inliers = std::chrono::high_resolution_clock::now();
-            if(task.threadId == 0) {
-                auto duration_sample = std::chrono::duration_cast<std::chrono::milliseconds>(end_sample - start_sample);
-                auto duration_guess = std::chrono::duration_cast<std::chrono::milliseconds>(end_guess - start_guess);
-                auto duration_inliers = std::chrono::duration_cast<std::chrono::milliseconds>(end_inliers - start_inliers);
-                disp(MSG_DETAIL, "Sample duration: %d ms", duration_sample.count());
-                disp(MSG_DETAIL, "Guess duration: %d ms", duration_guess.count());
-                disp(MSG_DETAIL, "Inliers duration: %d ms", duration_inliers.count());
             }
 
             if (inliers > bestInliersByThread[task.threadId]) {
                 disp(MSG_DETAIL, ("Found new best " + std::to_string(inliers)).c_str());
                 bestInliersByThread[task.threadId] = inliers;
                 bestTransformsByThread[task.threadId] = guessTransform;
+
                 const std::lock_guard<std::mutex> lock(streakMutex);
                 currentStreak = 0;
                 foundAtleastOne = true;
                 totalFoundAtLeastOne = true;
                 currentBestICP = currentBestICP <= inliers ? inliers : currentBestICP;
+
             } else {
                 const std::lock_guard<std::mutex> lock(streakMutex);
                 currentStreak++;
@@ -685,7 +701,6 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::
         }; //end ransac
 
         NIBR::MT::MTRUN(static_cast<size_t>(this->givenOpts.maxIters), "ransac loop", ransac_run);
-
 
         if(foundAtleastOne && !this->givenOpts.skipWorseICP) {
             auto biggestIndex = std::distance(bestInliersByThread.begin(), std::max_element(bestInliersByThread.begin(), bestInliersByThread.end()));
@@ -697,10 +712,6 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::
             auto biggestIndex = std::distance(bestInliersByThread.begin(), std::max_element(bestInliersByThread.begin(), bestInliersByThread.end()));
             currentLoopBestTransform = bestTransformsByThread[biggestIndex];
             needToUpdateTree = true;
-        } else if (foundAtleastOne && this->givenOpts.skipWorseICP && bestICP > currentBestICP) {
-            disp(MSG_DETAIL, "Found inliers but worseICP");
-            disp(MSG_DETAIL, "currentBestICP >= bestICP not true");
-            disp(MSG_DETAIL, "%d >= %d not true", currentBestICP, bestICP);
         }
 
         // Update input and kd-tree if a good transform was found
@@ -709,11 +720,7 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::
             Eigen::MatrixXf l1_transformed = currentLoopBestTransform.apply(this->l1);
             l1 = l1_transformed.eval();
             update_l1_tree();
-            if(this->givenOpts.matchingType == "distance") {
-                this->updateDistanceSpectrum_l1();
-            } else if (this->givenOpts.matchingType == "eigen") {
-                this->updateEigenValues_l1();
-            }
+            this->updateSpectra(false);
             appliedTransforms.push_back(currentLoopBestTransform);
             foundAtleastOne = false;
             needToUpdateTree = false;
@@ -721,31 +728,28 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::
 
         bestICP = bestICP <= currentBestICP ? currentBestICP : bestICP;
         ++icp_iter;
-    } while ( icp_iter < this->givenOpts.icpIters);
+    } while ( icp_iter < this->givenOpts.icpIters && bestICP <= this->givenOpts.stopAtInliers);
     // end icp
     
 
+    // Using the final transform found find the best matching points of input and references
     if(totalFoundAtLeastOne){
         disp(MSG_INFO, "Atleast one transformation found. Assuming it's the best one.");
         size_t inliers = 0;
-        auto start_count = std::chrono::high_resolution_clock::now();
+        NIBR::ND_Transformation totalTransform(this->pointCloudDim);
 
-        /*
-        NIBR::ND_Transformation totalTransform = appliedTransforms[appliedTransforms.size()-1];
-
-        for(size_t i = 1; i < appliedTransforms.size(); ++i) {
-            totalTransform.combine(appliedTransforms[appliedTransforms.size()-1-i]);
+        for(size_t i = 0; i < appliedTransforms.size(); ++i) {
+            totalTransform = totalTransform.combineNext(appliedTransforms[i]);
         }
 
-        Eigen::MatrixXf totalTransforml1 = totalTransform.apply(backUpL1);
-        */
+        Eigen::MatrixXf totalTransformedl1 = totalTransform.apply(backUpL1);
 
-        for(int i = 0; i < this->l1.rows(); ++i) {
-            Eigen::VectorXf y = this->l1.row(i);
+        for(int i = 0; i < totalTransformedl1.rows(); ++i) {
+            Eigen::VectorXf y = totalTransformedl1.row(i);
 
             float nearestDist;
 
-            size_t this_idx = this->nearestL2(y, nearestDist);
+            size_t this_idx = this->queryL2Tree(y, nearestDist);
             if (nearestDist < (thresh)) {
                 inliers++;
             }
@@ -753,12 +757,8 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::
             thisDist[i] = nearestDist;
         }
 
-        auto end_count = std::chrono::high_resolution_clock::now();
-        auto duration_count = std::chrono::duration_cast<std::chrono::milliseconds>(end_count - start_count);
-        disp(MSG_DETAIL, "Final count duration: %d ms", duration_count.count());
         disp(MSG_INFO, ("Amount of inliers found with the final transformation: " + std::to_string(inliers)).c_str());
 
-        
         return {thisIdx, thisDist, true};
     }
     return {thisIdx, thisDist, false}; 
@@ -785,35 +785,3 @@ Eigen::MatrixXf NIBR::LatentTransformer::vectorToEigenMatrix(const std::vector<s
     return mat;
 }
 */
-
-/*
-std::vector<std::vector<float>> NIBR::LatentTransformer::combineDims(std::string l1_fname, std::vector<std::vector<float>> transformed) {
-
-    std::vector<std::vector<float>> output = transformed;
-
-    std::ifstream file(l1_fname, std::ios::binary);
-    if (!file)
-        throw std::runtime_error("Failed to open " + l1_fname);
-
-    std::vector<float> full_buffer(this->streamlineAmount * this->fileDim);
-    file.read(reinterpret_cast<char*>(full_buffer.data()), this->fileDim * this->streamlineAmount * sizeof(float));
-
-    std::vector<float> sliced_buffer;
-    sliced_buffer.reserve((this->streamlineAmount * (this->fileDim - this->finDim)));
-    for(size_t i = 0; i < this->streamlineAmount * this->fileDim; i += this->fileDim) {
-        for (size_t j = 0; j < this->fileDim; ++j)
-            if(j >= this->finDim) {
-                sliced_buffer.push_back(full_buffer[i + j]);
-            }
-                
-    }
-
-    for(size_t i = 0; i < this->streamlineAmount; ++i) {
-        for(size_t j = 0; j < (this->fileDim - this->finDim); ++j) {
-            output[i].push_back(sliced_buffer[i*(this->fileDim - this->finDim) + j]);
-        }
-    }
-
-    return output;
-}
-    */

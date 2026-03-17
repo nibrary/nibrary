@@ -125,7 +125,7 @@ ND_Transformation NIBR::alignAffine(const Eigen::MatrixXf& source, const Eigen::
 ND_Transformation NIBR::alignAffine(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target, const ND_Transformation& init) {
     Eigen::MatrixXf transformed_source = init.apply(source);
     ND_Transformation step_transform = alignAffine(transformed_source, target);
-    return step_transform.combine(init);
+    return step_transform.combinePrev(init);
 }
 
 
@@ -192,5 +192,5 @@ ND_Transformation NIBR::alignSimilarity(const Eigen::MatrixXf& source, const Eig
 ND_Transformation NIBR::alignSimilarity(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target, const ND_Transformation& init, bool computeScale) {
     Eigen::MatrixXf transformed_source = init.apply(source);
     ND_Transformation step_transform = alignSimilarity(transformed_source, target, computeScale);
-    return step_transform.combine(init);
+    return step_transform.combinePrev(init);
 }

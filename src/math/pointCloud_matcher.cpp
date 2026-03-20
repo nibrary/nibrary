@@ -562,6 +562,16 @@ void NIBR::PointCloudMatcher::updateSpectra(bool includeL2) {
     }
 }
 
+void NIBR::PointCloudMatcher::getBestIndicesMatchingReference(Eigen::MatrixXf &transformedInput, std::vector<int> &indices, std::vector<float> &distances) {
+    for(int i = 0; i < transformedInput.rows(); ++i) {
+        Eigen::VectorXf y = transformedInput.row(i);
+        float nearestDist;
+        size_t this_idx = this->queryL2Tree(y, nearestDist);
+        indices[i] = this_idx;
+        distances[i] = nearestDist;
+    }
+}
+
 /*
 void NIBR::PointCloudMatcher::guessInitialTranslation(Eigen::VectorXf &translationVector) {
     Eigen::VectorXf centroid_l1 = l1.colwise().mean().transpose();
@@ -575,11 +585,12 @@ void NIBR::PointCloudMatcher::guessInitialTranslation(Eigen::VectorXf &translati
 /*
 Runs the pointcloud matching algorithm. 
 Returns a tuple with:
+bool telling if a transformation was found at all
 vector<int> with indices of the matches
 vector<float> with the distances of the matches
-bool telling if a transformation was found at all
+matrixXf with the total transformation
 */
-std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::runMatcher() {
+std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> NIBR::PointCloudMatcher::runMatcher() {
 
     
 
@@ -735,7 +746,6 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::
     // Using the final transform found find the best matching points of input and references
     if(totalFoundAtLeastOne){
         disp(MSG_INFO, "Atleast one transformation found. Assuming it's the best one.");
-        size_t inliers = 0;
         NIBR::ND_Transformation totalTransform(this->pointCloudDim);
 
         for(size_t i = 0; i < appliedTransforms.size(); ++i) {
@@ -744,25 +754,15 @@ std::tuple<std::vector<int>, std::vector<float>, bool> NIBR::PointCloudMatcher::
 
         Eigen::MatrixXf totalTransformedl1 = totalTransform.apply(backUpL1);
 
-        for(int i = 0; i < totalTransformedl1.rows(); ++i) {
-            Eigen::VectorXf y = totalTransformedl1.row(i);
+        this->getBestIndicesMatchingReference(totalTransformedl1, thisIdx, thisDist);
 
-            float nearestDist;
 
-            size_t this_idx = this->queryL2Tree(y, nearestDist);
-            if (nearestDist < (thresh)) {
-                inliers++;
-            }
-            thisIdx[i] = this_idx;
-            thisDist[i] = nearestDist;
-        }
-
-        disp(MSG_INFO, ("Amount of inliers found with the final transformation: " + std::to_string(inliers)).c_str());
-
-        return {thisIdx, thisDist, true};
+        return {true, thisIdx, thisDist, totalTransform.toHomogeneous()};
     }
-    return {thisIdx, thisDist, false}; 
+    return {false, thisIdx, thisDist, Eigen::MatrixXf::Identity(this->pointCloudDim+1, this->pointCloudDim+1)}; 
 }
+
+
 
 /*
 std::vector<std::vector<float>> NIBR::LatentTransformer::eigenMatrixToVector(const Eigen::MatrixXf &mat) {

@@ -96,7 +96,8 @@ namespace NIBR
             PointCloudMatcher(Eigen::MatrixXf &source, Eigen::MatrixXf &target, MatchStreamlineOpts opts);
             ~PointCloudMatcher();
 
-            std::tuple<std::vector<int>, std::vector<float>, bool> runMatcher();
+            std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> runMatcher();
+            void getBestIndicesMatchingReference(Eigen::MatrixXf &transformedInput, std::vector<int> &indices, std::vector<float> &distances);
             
             
 

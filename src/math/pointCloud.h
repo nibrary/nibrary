@@ -97,6 +97,7 @@ namespace NIBR
             ~PointCloudMatcher();
 
             std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> runMatcher();
+            std::vector<int>  runMatcherSmall();
             void getBestIndicesMatchingReference(Eigen::MatrixXf &transformedInput, std::vector<int> &indices, std::vector<float> &distances);
             
             
@@ -104,6 +105,7 @@ namespace NIBR
         private:
 
             void getSample(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, std::mt19937 &rng);
+            void getSampleSmall(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, std::mt19937 &rng);
             void updateEigenValues_l1();
             void updateEigenValues_l2();
             void updateDistanceSpectrum_l1();

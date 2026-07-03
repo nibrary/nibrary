@@ -97,7 +97,10 @@ namespace NIBR
             ~PointCloudMatcher();
 
             std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> runMatcher();
+            std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> runMatcherTranslationOnly();
             std::vector<int>  runMatcherSmall();
+            std::vector<int>  runMatcherSmallCombined();
+            std::vector<int>  runMatcherSmallTransform();
             void getBestIndicesMatchingReference(Eigen::MatrixXf &transformedInput, std::vector<int> &indices, std::vector<float> &distances);
             
             
@@ -105,7 +108,7 @@ namespace NIBR
         private:
 
             void getSample(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, std::mt19937 &rng);
-            void getSampleSmall(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample, std::mt19937 &rng);
+            void getSampleSmall(Eigen::MatrixXf &l1_sample, Eigen::MatrixXf &l2_sample);
             void updateEigenValues_l1();
             void updateEigenValues_l2();
             void updateDistanceSpectrum_l1();
@@ -117,6 +120,8 @@ namespace NIBR
             std::vector<float> getkNN_dist_l1(int i) const;
             std::vector<float> getkNN_dist_l2(int i) const;
             size_t queryL2Tree(const Eigen::VectorXf& query, float& dist2) const;
+            size_t queryL1Tree(const Eigen::VectorXf& query, float& dist2) const;
+            std::vector<size_t> queryL2TreeKNN(const Eigen::VectorXf& query, std::vector<float> &dist2, int k) const;
             void buildKDtrees();
             //void guessInitialTranslation(Eigen::VectorXf &translationVector);
 

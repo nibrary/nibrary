@@ -9,6 +9,7 @@ namespace NIBR
 
     // Point cloud transformations
     enum class TransformType {
+        Translation,
         Rigid,      // Rotation + Translation only
         Similarity, // Rotation + Uniform Scale + Translation
         Affine      // Rotation + Non-uniform Scale + Shear + Translation
@@ -128,6 +129,8 @@ namespace NIBR
 
     ND_Transformation alignPrincipalAxes(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target);
 
+    ND_Transformation alignTranslationOnly(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target);
+
 
 
     // Computes the optimal Affine Transformation (Rotation, Translation, Scale, Shear) 
@@ -143,6 +146,8 @@ namespace NIBR
     //    Eigen::MatrixXf source_transformed = transform.apply(source);
 
     ND_Transformation alignAffine(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target);
+
+    ND_Transformation alignAffineWOTranslation(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target);
     
     // Applies an initial transformation to the source before estimating the Affine transform, returning the combined total transformation.
     ND_Transformation alignAffine(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target, const ND_Transformation& init);

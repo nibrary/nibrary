@@ -97,7 +97,6 @@ namespace NIBR
             ~PointCloudMatcher();
 
             std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> runMatcher();
-            std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> runMatcherTranslationOnly();
             std::vector<int>  runMatcherSmall();
             std::vector<int>  runMatcherSmallCombined();
             std::vector<int>  runMatcherSmallTransform();

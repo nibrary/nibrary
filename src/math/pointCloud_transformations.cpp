@@ -120,6 +120,77 @@ ND_Transformation NIBR::alignAffine(const Eigen::MatrixXf& source, const Eigen::
 
     return result;
 }
+ND_Transformation NIBR::alignTranslationOnly(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target) {
+    const int N = source.rows();
+    const int D = source.cols();
+
+    if (N < D + 1) {
+        disp(MSG_ERROR, "Not enough points for transformation estimation");
+        return ND_Transformation();
+    }
+
+    if (N != target.rows()) {
+        disp(MSG_ERROR, "Source and target point clouds must have the same number of points");
+        return ND_Transformation();
+    }
+
+    Eigen::VectorXf translation = (target - source).colwise().mean();
+
+    Eigen::MatrixXf ident = Eigen::MatrixXf::Identity(D, D);
+
+    ND_Transformation result;
+    result.type = TransformType::Translation;
+    result.Linear = ident.transpose();
+    result.Translation = translation;
+
+    return result;
+}
+
+
+
+
+
+
+// Computes the optimal Affine Transformation using least squares.
+// Does not include translation in the final matrix
+ND_Transformation NIBR::alignAffineWOTranslation(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target) {
+
+    const int N = source.rows();
+    const int D = source.cols();
+
+    if (N < D + 1) {
+        disp(MSG_ERROR, "Not enough points for transformation estimation");
+        return ND_Transformation();
+    }
+
+    if (N != target.rows()) {
+        disp(MSG_ERROR, "Source and target point clouds must have the same number of points");
+        return ND_Transformation();
+    }
+
+    // 1. Create Homogeneous Coordinates by appending a column of 1s
+    Eigen::MatrixXf source_hom(N, D + 1);
+    source_hom.leftCols(D) = source;
+    source_hom.col(D).setOnes();
+
+    Eigen::MatrixXf target_hom(N, D + 1);
+    target_hom.leftCols(D) = target;
+    target_hom.col(D).setOnes();
+
+    // 2. Solve the linear system source_hom * T = target_hom for T
+    // T is a (D+1) x (D+1) matrix in row-major layout
+    Eigen::MatrixXf T = source_hom.bdcSvd(Eigen::ComputeThinU | Eigen::ComputeThinV).solve(target_hom);
+
+    // 3. Package directly into the unified struct
+    ND_Transformation result;
+    result.type = TransformType::Affine;
+    
+    // Because the solver assumes row-vectors (X * T_linear), we must transpose 
+    // the top-left block so it matches our struct's standard column-major representation.
+    result.Linear = T.topLeftCorner(D, D).transpose();
+
+    return result;
+}
 
 // Wrapper: Affine with Initial Transform
 ND_Transformation NIBR::alignAffine(const Eigen::MatrixXf& source, const Eigen::MatrixXf& target, const ND_Transformation& init) {

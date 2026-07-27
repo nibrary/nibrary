@@ -826,7 +826,7 @@ std::vector<int> NIBR::PointCloudMatcher::runMatcherSmallCombined() {
             guessTransform = NIBR::alignSimilarity(l1_sample,l2_sample);
         } else if (givenOpts.matrixType == "affine") {
             std::cout << "using affine" << std::endl;
-            guessTransform = NIBR::alignAffine(l1_sample,l2_sample);
+            guessTransform = NIBR::alignAffineWOTranslation(l1_sample,l2_sample);
         }
         appliedTransforms.push_back(guessTransform);
 
@@ -1032,7 +1032,11 @@ std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> NIBR::Po
 
         std::mutex streakMutex;
 
-        std::vector<size_t> bestInliersByThread(MT::MAXNUMBEROFTHREADS(), 0);
+        size_t bestInliersTemp = 0;
+        if(givenOpts.skipWorseICP && icp_iter > 0)
+            bestInliersTemp = bestICP;
+
+        std::vector<size_t> bestInliersByThread(MT::MAXNUMBEROFTHREADS(), bestInliersTemp);
         std::vector<NIBR::ND_Transformation> bestTransformsByThread(MT::MAXNUMBEROFTHREADS());
 
         auto ransac_run = [&](const NIBR::MT::TASK& task)->void{ 
@@ -1048,11 +1052,17 @@ std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> NIBR::Po
             ND_Transformation guessTransform;
             if(givenOpts.matrixType == "rigid"){
                 guessTransform = NIBR::alignSimilarity(l1_sample, l2_sample);
+            } else if(givenOpts.matrixType == "principal") {
+                guessTransform = NIBR::alignPrincipalAxes(l1_sample, l2_sample);
+            } else if(givenOpts.matrixType == "translation") {
+                guessTransform = NIBR::alignTranslationOnly(l1_sample, l2_sample);
             } else {
                 guessTransform = NIBR::alignAffine(l1_sample,l2_sample);
             }
             
             size_t inliers = 0;
+
+            //std::cout << guessTransform.Linear << std::endl;
 
             Eigen::MatrixXf guessedMatrix = guessTransform.apply(this->l1);
             for(int i = 0; i < guessedMatrix.rows(); ++i) {
@@ -1132,127 +1142,3 @@ std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> NIBR::Po
     }
     return {false, thisIdx, thisDist, Eigen::MatrixXf::Identity(this->pointCloudDim+1, this->pointCloudDim+1)}; 
 }
-
-
-std::tuple<bool, std::vector<int>, std::vector<float>, Eigen::MatrixXf> NIBR::PointCloudMatcher::runMatcherTranslationOnly() {
-
-    Eigen::MatrixXf backUpL1 = this->l1;
-    disp(MSG_DETAIL, "Computing spectra");
-    this->updateSpectra();
-    disp(MSG_DETAIL, "Finished computing spectra.");
-
-    Eigen::MatrixXf l1_sample;
-    Eigen::MatrixXf l2_sample;
-    RandomDoer rng;
-    auto rngGen = rng.getGen();
-    this->getSample(l1_sample, l2_sample, rngGen);
-
-    Eigen::RowVectorXf t = Eigen::RowVectorXf::Zero(pointCloudDim);
-    std::vector<Eigen::RowVectorXf> shift_history;
-    shift_history.reserve(50);
-    std::vector<float> error_history;
-    for (int iter = 0; iter < 50; ++iter) {
-
-        float total_error = 0.0f;
-
-        Eigen::RowVectorXf shift_accum = Eigen::RowVectorXf::Zero(pointCloudDim);
-
-        for (size_t i = 0; i < l1_sample.rows(); ++i) {
-
-            Eigen::RowVectorXf x = l1_sample.row(i) + t;
-
-            float dist2 = 0.0f;
-            int bestIdx = queryL2Tree(x, dist2);
-
-            total_error += dist2;
-
-            shift_accum += (l2.row(bestIdx) - x);
-        }
-
-        shift_accum /= static_cast<float>(l1_sample.rows());
-
-        t += shift_accum;
-
-        // save state AFTER update
-        shift_history.push_back(t);
-        error_history.push_back(total_error);
-
-        std::cout << "iter " << iter
-                << " error " << total_error
-                << " shift_norm " << shift_accum.norm()
-                << std::endl;
-    }
-    int iter_to_use = 49;
-
-    Eigen::RowVectorXf t_replay = shift_history[iter_to_use];
-
-    Eigen::MatrixXf l1_transformed = (backUpL1.rowwise() + t_replay).eval();
-
-    std::vector<int> matchedIdx(l1_transformed.rows(), -1);
-    std::vector<float> matchedDist(l1_transformed.rows(), std::numeric_limits<float>::max());
-
-    for(int i = 0; i < l1_transformed.rows(); ++i) {
-        Eigen::VectorXf y = l1_transformed.row(i);
-
-        std::vector<float> dists;
-        auto idx = this->queryL2TreeKNN(y, dists, 20);
-
-        auto this_l1_sig = this->l1_knn[i];
-        auto l1_sig_sum = std::accumulate(this_l1_sig.begin(), this_l1_sig.end(), 0.0f);
-
-        float bestSigScore = std::numeric_limits<float>::max();
-        int bestSigScoreIdx = -1;
-        int bestSigScoreTrueIdx = -1;
-
-        std::vector<std::vector<float>> l2_sigs(20);
-        for(size_t j = 0; j < idx.size(); ++i) {
-            auto this_i = idx[j];
-            auto this_l2_sig = this->l2_knn[this_i];
-            auto l2_sig_sum = std::accumulate(this_l2_sig.begin(), this_l2_sig.end(), 0.0f);
-            float sigScore = std::abs(l2_sig_sum - l1_sig_sum);
-            if(sigScore < bestSigScore) {
-                bestSigScore = sigScore;
-                bestSigScoreIdx = j;
-                bestSigScoreTrueIdx = idx[j];
-            }
-        }
-
-        matchedIdx[i] = bestSigScoreTrueIdx;
-        matchedDist[i] = dists[dists[bestSigScoreIdx]];
-
-    }
-
-    float total_error = std::accumulate(matchedDist.begin(), matchedDist.end(), 0.0f);
-
-    std::cout << "Total error: " << total_error << std::endl;
-    std::cout << "Total error avg: " << (total_error / l1.rows()) << std::endl;
-
-    Eigen::MatrixXf T = Eigen::MatrixXf::Identity(this->pointCloudDim+1, this->pointCloudDim+1);
-    T.block<16, 1>(0, 16) = t_replay.transpose();
-
-    return {true, matchedIdx, matchedDist, T};
-
-}
-
-
-/*
-std::vector<std::vector<float>> NIBR::LatentTransformer::eigenMatrixToVector(const Eigen::MatrixXf &mat) {
-    std::vector<std::vector<float>> out(mat.rows(), std::vector<float>(mat.cols()));
-    for (int i = 0; i < mat.rows(); ++i)
-        for (int j = 0; j < mat.cols(); ++j)
-            out[i][j] = mat(i, j);
-    return out;
-}
-
-Eigen::MatrixXf NIBR::LatentTransformer::vectorToEigenMatrix(const std::vector<std::vector<float>> &vec) {
-    size_t rows = vec.size();
-    size_t cols = vec[0].size();
-    Eigen::MatrixXf mat(rows, cols);
-    for (size_t i = 0; i < rows; ++i) {
-        for (size_t j = 0; j < cols; ++j) {
-            mat(i, j) = vec[i][j];
-        }
-    }
-    return mat;
-}
-*/

@@ -788,7 +788,7 @@ std::vector<int> NIBR::PointCloudMatcher::runMatcherSmallCombined() {
     }
 
 
-    int iter_to_use = 20;
+    int iter_to_use = 50;
 
     Eigen::RowVectorXf t_replay = shift_history[iter_to_use];
 

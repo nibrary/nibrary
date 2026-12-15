@@ -2,6 +2,7 @@
 
 #include "streamlineAutoencoder_aux.h"
 #include "dMRI/tractography/utility/resampleStreamline.h"
+#include <ATen/core/TensorBody.h>
 
 namespace NIBR
 {
@@ -40,6 +41,8 @@ namespace NIBR
 
             template <typename T>
             NIBR::StreamlineBatch       decode_batch(const std::vector<std::vector<T>>& latent, bool useSecondHalf = false, float resampleStepSize = 0);
+
+            std::mutex encode_decode_mutex;
 
     };
 
@@ -90,7 +93,12 @@ namespace NIBR
         std::vector<torch::jit::IValue> inputs;
         inputs.push_back(input);
         disp(MSG_DETAIL,"Running encoder...");
-        auto encoded = module.get_method("encode")(inputs).toTensor().to(torch::kCPU).contiguous();
+        at::Tensor encoded;
+        {
+            std::lock_guard<std::mutex> lock(encode_decode_mutex);
+            encoded = module.get_method("encode")(inputs).toTensor().to(torch::kCPU).contiguous();
+        }
+        
 
         // Copy encoded tensor data to latent vector
         std::vector<std::vector<T>> latent(N, std::vector<T>(latDimMultiplier * model.latDim));
@@ -175,7 +183,12 @@ namespace NIBR
         // 2. Decode the batch with the model
         std::vector<torch::jit::IValue> inputs;
         inputs.push_back(input);
-        at::Tensor decoded = module.get_method("decode")(inputs).toTensor().to(torch::kCPU).contiguous();
+        at::Tensor decoded;
+        {
+            std::lock_guard<std::mutex> lock(encode_decode_mutex);
+            decoded = module.get_method("decode")(inputs).toTensor().to(torch::kCPU).contiguous();
+        }
+        
 
         // 3. Unpack the output tensor into the final C++ streamline format
         NIBR::StreamlineBatch streamlines(N);

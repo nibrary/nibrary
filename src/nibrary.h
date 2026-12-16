@@ -79,6 +79,8 @@
 #include "math/gaussian.h"
 #include "math/reorient.h"
 #include "math/PDE/FDM.h"
+#include "math/pointCloud.h"
+#include "math/pointCloud_transformations.h"
 
 // surface
 #include "surface/findSegmentTriangleIntersection.h"
@@ -105,3 +107,11 @@
 #include "image/image_operatorsCuda.cuh"
 #endif
 
+
+// autoencoder
+#ifdef ENABLE_AUTOENCODER
+#include "dMRI/tractography/autoencoder/predictor.h"
+#include "dMRI/tractography/autoencoder/streamlineAutoencoder.h"
+#include "dMRI/tractography/autoencoder/streamlineAutoencoder_aux.h"
+#include "dMRI/tractography/autoencoder/streamlineAutoencoder_enc_dec.h"
+#endif

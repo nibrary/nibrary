@@ -1,7 +1,7 @@
 #pragma once
 
-#include <torch/torch.h>
-#include <torch/script.h>
+#include <vector>
+#include "base/nibr.h"
 
 namespace NIBR 
 {

@@ -2,7 +2,6 @@
 
 #include "streamlineAutoencoder_aux.h"
 #include "dMRI/tractography/utility/resampleStreamline.h"
-#include <ATen/core/TensorBody.h>
 
 namespace NIBR
 {

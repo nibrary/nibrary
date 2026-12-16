@@ -1,5 +1,7 @@
 
 #include "predictor.h"
+#include <torch/torch.h>
+#include <torch/script.h>
 
 using namespace NIBR;
 

@@ -22,6 +22,7 @@ option(USE_SYSTEM_SIMDE         "Use system simde if exists"            OFF)
 option(USE_SYSTEM_PROXSUITE     "Use system proxsuite if exists"        OFF)
 option(ENABLE_CUDA              "Enable CUDA functions"                 OFF)
 option(BUILD_DCM2NIIX           "Build dcm2niix"                        ON)
+option(ENABLE_AUTOENCODER       "Enable autoencoder features. Requires Torch"   ON)
 option(BUILD_NATIVE             "Build with -march=native optimization" ON)
 
 # Using C++17 standard
@@ -50,6 +51,13 @@ file(GLOB_RECURSE SRCS CONFIGURE_DEPENDS RELATIVE ${CMAKE_SOURCE_DIR}
     "external/gifticlib/*.c*"
     "external/expat/*.c*"
     "external/triangleVoxelIntersection/*.c*")
+
+# Remove autoencoder sources if NOT ENABLE_AUTOENCODER
+if (NOT ENABLE_AUTOENCODER)
+    file(GLOB_RECURSE AE_SOURCES RELATIVE ${CMAKE_SOURCE_DIR} "src/dMRI/tractography/autoencoder/*.c*")
+    list(REMOVE_ITEM SRCS ${AE_SOURCES})
+    message(STATUS "Autoencoder features are disabled.")
+endif()
 
 # Remove CUDA sources to be compiled by C++ compiler
 file(GLOB_RECURSE CUDA_SRCS CONFIGURE_DEPENDS RELATIVE ${CMAKE_SOURCE_DIR} "src/*.cu*")
@@ -160,9 +168,22 @@ if (BUILD_DCM2NIIX)
     target_link_libraries(${libNibrary} PUBLIC ${DCM2NIIX_LIBRARY})
 endif()
 
+if (ENABLE_AUTOENCODER)
+    find_package(Torch REQUIRED)
+    target_include_directories(OBJS PUBLIC ${TORCH_INCLUDE_DIRS})
+    target_link_libraries(OBJS PUBLIC ${TORCH_LIBRARIES})
+    target_link_libraries(${libNibrary} PUBLIC ${TORCH_LIBRARIES})
+    target_include_directories(${libNibrary} PUBLIC ${TORCH_INCLUDE_DIRS})
+    if (NOT ENABLE_CUDA)
+        set(ENABLE_CUDA ON)
+        message(STATUS ">> Nibrary::Enabling CUDA since autoencoders are enabled")
+    endif()
+endif()
+
 IF(ENABLE_CUDA)
     add_library(CUDA_OBJS OBJECT ${CUDA_SRCS})
     set(libNibrary "${libNibrary}CUDA_${CMAKE_CUDA_COMPILER_VERSION}")
+    add_compile_definitions(HAVE_CUDA)
     target_link_libraries(${libNibrary} CUDA_OBJS)
 ENDIF(ENABLE_CUDA)
 
@@ -244,6 +265,7 @@ install(DIRECTORY ${CMAKE_SOURCE_DIR}/external/fast-marching-method DESTINATION 
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/external/gifticlib DESTINATION include/${nibrary} FILES_MATCHING PATTERN "*.h")
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/external/marchingCubes DESTINATION include/${nibrary} FILES_MATCHING PATTERN "*.h")
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/external/niftilib DESTINATION include/${nibrary} FILES_MATCHING PATTERN "*.h")
+install(DIRECTORY ${CMAKE_SOURCE_DIR}/external/nanoflann DESTINATION include/${nibrary} FILES_MATCHING PATTERN "*.hpp")
 install(DIRECTORY ${CMAKE_SOURCE_DIR}/external/unordered_dense DESTINATION include/${nibrary} FILES_MATCHING PATTERN "*.h")
 
 if(BUILDING_EIGEN_FROM_SOURCE)

@@ -174,10 +174,6 @@ if (ENABLE_AUTOENCODER)
     target_link_libraries(OBJS PUBLIC ${TORCH_LIBRARIES})
     target_link_libraries(${libNibrary} PUBLIC ${TORCH_LIBRARIES})
     target_include_directories(${libNibrary} PUBLIC ${TORCH_INCLUDE_DIRS})
-    if (NOT ENABLE_CUDA)
-        set(ENABLE_CUDA ON)
-        message(STATUS ">> Nibrary::Enabling CUDA since autoencoders are enabled")
-    endif()
 endif()
 
 IF(ENABLE_CUDA)
@@ -198,15 +194,15 @@ endif()
 
 if (UNIX)
 
-    # Architecture optimization
+    # Architecture optimization (must be set on OBJS, which is the target that compiles the sources)
     if(BUILD_NATIVE)
         if(APPLE)
-            target_compile_options(${libNibrary} PRIVATE -mcpu=native)  # Apple Silicon (ARM) Clang
+            target_compile_options(OBJS PRIVATE -mcpu=native)  # Apple Silicon (ARM) Clang
         else()
-            target_compile_options(${libNibrary} PRIVATE -march=native) # Standard Linux x86/ARM
+            target_compile_options(OBJS PRIVATE -march=native) # Standard Linux x86/ARM
         endif()
     else()
-        target_compile_options(${libNibrary} PRIVATE -mtune=generic)
+        target_compile_options(OBJS PRIVATE -mtune=generic)
     endif()
 
     # Debug messages

@@ -91,9 +91,13 @@ void PTF::print() {
 
 float PTF::calcLocalDataSupport(float* _p, float* _dir) {
 
-    float fodSupport = TRACKER::params_ptt.img_FOD->getFODamp(_p,_dir);
+    if ((TRACKER::params_ptt.usePeaks) && ((*TRACKER::params_ptt.img_peaks_mask)(_p)>0)){
+        float peak[3];
+        (*TRACKER::params_ptt.img_peaks)(_p,peak);
+        return std::fabs(dot(peak,_dir));
+    }
 
-    return fodSupport;
+    return TRACKER::params_ptt.img_FOD->getFODamp(_p,_dir);
 
 }
 

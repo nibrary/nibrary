@@ -73,6 +73,7 @@ public:
     void        minDataSupport(std::string paramStr);
     void        dataSupportExponent(double      dataSupportExponent);
     void        dataSupportExponent(std::string paramStr);
+    void        superpeaks(std::string peaks_fname);
 
     // Sampling options
     void        useBestAtInit(bool     useBestAtInit);    

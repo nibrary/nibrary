@@ -441,7 +441,11 @@ bool NIBR::Pathway::add(PathwayRule prule) {
             disp(MSG_DETAIL,"Checking temporary surface");
             // Creating tmpSurf from the input mesh
             NIBR::Surface *tmpSurf = new NIBR::Surface(prule.surfaceSource);
-            tmpSurf->readMesh();
+            if (!tmpSurf->readMesh() || (tmpSurf->nv < 1) || (tmpSurf->nf < 1)) {
+                disp(MSG_ERROR,"Can't read surface: %s", prule.surfaceSource.c_str());
+                delete tmpSurf;
+                return cleanExit();
+            }
             
             if (prule.surfaceFlipNormals)
                 tmpSurf->flipNormalsOfFaces();

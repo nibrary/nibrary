@@ -22,7 +22,7 @@ option(USE_SYSTEM_SIMDE         "Use system simde if exists"            OFF)
 option(USE_SYSTEM_PROXSUITE     "Use system proxsuite if exists"        OFF)
 option(ENABLE_CUDA              "Enable CUDA functions"                 OFF)
 option(BUILD_DCM2NIIX           "Build dcm2niix"                        ON)
-option(ENABLE_AUTOENCODER       "Enable autoencoder features. Requires Torch"   ON)
+option(ENABLE_AUTOENCODER       "Enable autoencoder features. Requires Torch"   OFF)
 option(BUILD_NATIVE             "Build with -march=native optimization" ON)
 
 # Using C++17 standard
@@ -227,13 +227,16 @@ elseif (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 
     message(STATUS ">> Nibrary::Building for Windows")
 
-    # if (BUILD_SHARED_LIBS)
-    #     set_target_properties(OBJS PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
-    #     set_target_properties(${libNibrary} PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
-    # else()
-        set_target_properties(OBJS          PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-        set_target_properties(${libNibrary} PROPERTIES MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-    # endif()
+    # Windows runtime library. This is used for nibrary and all the dependencies that are built from source, since they can't be mixed.
+    # libtorch requires the dynamic runtime (/MD). Otherwise the static runtime (/MT) is used, so executables don't need the Visual C++ Redistributable.
+    if (ENABLE_AUTOENCODER)
+        set(NIBRARY_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
+    else()
+        set(NIBRARY_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
+
+    set_target_properties(OBJS          PROPERTIES MSVC_RUNTIME_LIBRARY "${NIBRARY_MSVC_RUNTIME_LIBRARY}")
+    set_target_properties(${libNibrary} PROPERTIES MSVC_RUNTIME_LIBRARY "${NIBRARY_MSVC_RUNTIME_LIBRARY}")
 
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} /std:c++17 /permissive- /bigobj")
 

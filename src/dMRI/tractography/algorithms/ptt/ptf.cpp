@@ -331,7 +331,7 @@ float PTF::getInitCandidate(float *initDir) {
         // First part of the probe
         likelihood = 0.0;
         
-        if (TRACKER::params_ptt.probeCount==1) {
+        if (tracker->probeCount==1) {
             likelihood = calcLocalDataSupport(p,F[0]);
         } else {
             

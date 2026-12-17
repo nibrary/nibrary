@@ -63,11 +63,33 @@
 #include <stdio.h>
 #include <new>
 
-// NIBRARY PATCH
-// #if !defined(GEO_OS_ANDROID) && !defined(GEO_OS_EMSCRIPTEN)
+// MUSL does not have execinfo (so we won't have backtrace with MUSL)
+// Android declares backtrace() only from API level 33.
+// NIBRARY PATCH: no stack traces
+// #if defined(__has_include)
+// #if __has_include(<execinfo.h>) && (!defined(__ANDROID__) || __ANDROID_API__ >= 33)
 // #include <execinfo.h>
+// #define HAS_EXECINFO
+// #endif
 // #endif
 // -------------
+
+// detect MUSL that does not have feenableexcepts()/desisableexcepts()
+#ifdef __linux__
+#ifndef _GNU_SOURCE
+    #define _GNU_SOURCE
+    #include <features.h>
+    #ifndef __USE_GNU
+        #define __MUSL__
+    #endif
+    #undef _GNU_SOURCE
+#else
+    #include <features.h>
+    #ifndef __USE_GNU
+        #define __MUSL__
+    #endif
+#endif
+#endif
 
 #ifdef GEO_OS_APPLE
 #include <mach-o/dyld.h>
@@ -436,7 +458,7 @@ namespace GEO {
         }
 
         bool os_enable_FPE(bool flag) {
-#if defined(GEO_OS_APPLE) || defined(GEO_OS_EMSCRIPTEN)
+#if defined(GEO_OS_APPLE) || defined(GEO_OS_EMSCRIPTEN) || defined(__MUSL__)
             geo_argused(flag);
 #else
             int excepts = 0
@@ -446,8 +468,7 @@ namespace GEO {
                 | FE_OVERFLOW    // result not representable due to overflow
                 | FE_INVALID     // invalid operation
                 ;
-            
-            // NIBRARY PATCH
+            // NIBRARY PATCH: do not change floating point exceptions
             // if(flag) {
             //     feenableexcept(excepts);
             // } else {
@@ -524,21 +545,22 @@ namespace GEO {
         }
 
         void os_print_stack_trace() {
-// NIBRARY PATCH
-// #if !defined(GEO_OS_ANDROID) && !defined(GEO_OS_EMSCRIPTEN)
-//             constexpr int MAX_STACK_FRAMES=128;
-//             static void *stack_traces[MAX_STACK_FRAMES];
-//             int i, trace_size = 0;
-//             char **messages = nullptr;
-//             trace_size = backtrace(stack_traces, MAX_STACK_FRAMES);
-//             messages = backtrace_symbols(stack_traces, trace_size);
-//             for (i = 0; i < trace_size; ++i)  {
-//                 fprintf(stderr,"Stacktrace: %s\n",messages[i]);
-//             }
-//             if (messages != nullptr) {
-//                 free(messages);
-//             }
-// #endif
+#ifdef HAS_EXECINFO
+            constexpr int MAX_STACK_FRAMES=128;
+            static void *stack_traces[MAX_STACK_FRAMES];
+            int i, trace_size = 0;
+            char **messages = nullptr;
+            trace_size = backtrace(stack_traces, MAX_STACK_FRAMES);
+            messages = backtrace_symbols(stack_traces, trace_size);
+            for (i = 0; i < trace_size; ++i)  {
+                fprintf(stderr,"Stacktrace: %s\n",messages[i]);
+            }
+            if (messages != nullptr) {
+                free(messages);
+            }
+#else
+	    fprintf(stderr,"Stacktrace not available on platform\n");
+#endif
         }
     }
 

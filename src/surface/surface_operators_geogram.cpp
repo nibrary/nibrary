@@ -59,7 +59,7 @@
 #include <geogram/mesh/mesh_remesh.h>
 #include <geogram/mesh/mesh_preprocessing.h>
 #include <geogram/mesh/mesh_fill_holes.h>
-#include <geogram/mesh/mesh_fill_holes.cpp>
+#include <geogram/mesh/mesh_halfedges.h>
 #include <geogram/mesh/mesh_repair.h>
 #include <geogram/mesh/mesh_decimate.h>
 
@@ -74,6 +74,112 @@
 // run sequentially.
 
 using namespace NIBR;
+
+// The functions in this namespace are adapted from geogram's mesh_fill_holes.cpp, where they are private.
+// Keeping them here lets nibrary use an installed geogram, which does not include that file.
+// Copyright (c) 2000-2022 Inria, BSD 3-Clause License (see external/LICENSE.md)
+namespace {
+
+    // An ordered sequence of halfedges along the border of a hole
+    typedef GEO::vector<GEO::MeshHalfedges::Halfedge> Hole;
+
+    const GEO::vec3& holeVertex(const GEO::Mesh& M, const GEO::MeshHalfedges::Halfedge& H) {
+        return M.vertices.point(M.facet_corners.vertex(H.corner));
+    }
+
+    // Checks if an edge exists between the origins of two halfedges
+    bool edgeExists(const GEO::MeshHalfedges& MH, const GEO::MeshHalfedges::Halfedge& h1, const GEO::MeshHalfedges::Halfedge& h2) {
+
+        const GEO::Mesh& M = MH.mesh();
+        GEO::index_t     v = M.facet_corners.vertex(h2.corner);
+
+        GEO::MeshHalfedges::Halfedge H = h1;
+        do {
+            if ((M.facet_corners.vertex(M.facets.next_corner_around_facet(H.facet, H.corner)) == v) ||
+                (M.facet_corners.vertex(M.facets.prev_corner_around_facet(H.facet, H.corner)) == v)) {
+                return true;
+            }
+            if (!MH.move_to_prev_around_vertex(H)) {
+                break;
+            }
+        } while (H != h1);
+
+        return false;
+    }
+
+    // Splits a hole into two, by connecting the pair of vertices that are closest
+    // to each other relative to their distance along the border
+    bool splitHole(const GEO::MeshHalfedges& MH, const Hole& hole, Hole& hole1, Hole& hole2) {
+
+        const GEO::Mesh&   M = MH.mesh();
+        const GEO::index_t N = hole.size();
+
+        // Distance along the border
+        std::vector<double> s(N, 0.0);
+        for (GEO::index_t i = 1; i < N; i++) {
+            s[i] = s[i-1] + GEO::length(holeVertex(M, hole[i]) - holeVertex(M, hole[i-1]));
+        }
+        const double totalLength = s[N-1] + GEO::length(holeVertex(M, hole[0]) - holeVertex(M, hole[N-1]));
+
+        // Find the best pair to connect
+        bool         found = false;
+        double       best  = DBL_MAX;
+        GEO::index_t v1    = 0;
+        GEO::index_t v2    = 0;
+
+        for (GEO::index_t i = 0; i < N; i++) {
+            for (GEO::index_t j = i + 2; j < N; j++) {
+
+                // Do not split using vertices that are already connected by an edge
+                if ((i == 0 && j == N - 1) || edgeExists(MH, hole[i], hole[j])) {
+                    continue;
+                }
+
+                double ds = std::max(std::min(s[j] - s[i], totalLength - (s[j] - s[i])), 1e-6);
+                double dx = std::max(GEO::length(holeVertex(M, hole[j]) - holeVertex(M, hole[i])), 1e-6);
+
+                if (dx / ds < best) {
+                    best  = dx / ds;
+                    v1    = i;
+                    v2    = j;
+                    found = true;
+                }
+            }
+        }
+
+        if (!found) {
+            return false;
+        }
+
+        hole1.clear();
+        hole2.clear();
+        for (GEO::index_t i = 0; i < N; i++) {
+            if (i <= v1 || i >= v2) hole1.push_back(hole[i]);
+            if (i >= v1 && i <= v2) hole2.push_back(hole[i]);
+        }
+
+        return true;
+    }
+
+    // Triangulates a hole by splitting it recursively, and adds the area of the triangles to area.
+    // Returns false if the hole can't be triangulated.
+    bool addHoleArea(const GEO::MeshHalfedges& MH, const Hole& hole, double& area) {
+
+        if (hole.size() < 3) {
+            return true;
+        }
+
+        if (hole.size() == 3) {
+            const GEO::Mesh& M = MH.mesh();
+            area += GEO::Geom::triangle_area(holeVertex(M, hole[0]), holeVertex(M, hole[1]), holeVertex(M, hole[2]));
+            return true;
+        }
+
+        Hole hole1, hole2;
+        return splitHole(MH, hole, hole1, hole2) && addHoleArea(MH, hole1, area) && addHoleArea(MH, hole2, area);
+    }
+
+}
 
 void surf2Geo(const NIBR::Surface& surf, GEO::Mesh& M) {
 
@@ -313,9 +419,8 @@ std::vector<double> NIBR::surfCalcAreasOfHoles(const NIBR::Surface& surf) {
     std::vector<double> hole_areas(holes.size(), 0.0);
     
     for(GEO::index_t i = 0; i < holes.size(); i++) {
-        GEO::vector<GEO::trindex> triangles;
-        bool ok = triangulate_hole_loop_splitting(MH, holes[i], triangles, false);
-        hole_areas[i] = ok ? hole_area(M, triangles) : 0;
+        double area   = 0;
+        hole_areas[i] = addHoleArea(MH, holes[i], area) ? area : 0;
     }    
 
     // Sort comp_area in descending order

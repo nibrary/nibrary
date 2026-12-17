@@ -153,6 +153,13 @@ if (BUILD_DCM2NIIX)
 
         include(ExternalProject)
 
+        # On Windows, this must match NIBRARY_MSVC_RUNTIME_LIBRARY
+        if (MSVC AND ENABLE_AUTOENCODER)
+            set(DCM2NIIX_USE_STATIC_RUNTIME OFF)
+        else()
+            set(DCM2NIIX_USE_STATIC_RUNTIME ON)
+        endif()
+
         if(NOT ZLIB_FOUND)
 
             message(STATUS "Building dcm2niix with nibrary's zlib")
@@ -172,7 +179,7 @@ if (BUILD_DCM2NIIX)
                     -DCMAKE_INCLUDE_PATH:PATH=${NIBRARY_EXTERNAL_CMAKE_INSTALL_PREFIX}/include
                     -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
                     -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-                    -DUSE_STATIC_RUNTIME=$<$<BOOL:${BUILD_SHARED_LIBS}>:OFF;ON>
+                    -DUSE_STATIC_RUNTIME=${DCM2NIIX_USE_STATIC_RUNTIME}
                     -DCMAKE_C_FLAGS=-fPIC
                     -DCMAKE_CXX_FLAGS=-fPIC
                     -DUSE_JNIFTI=OFF
@@ -199,7 +206,7 @@ if (BUILD_DCM2NIIX)
                     -DCMAKE_INSTALL_PREFIX=${NIBRARY_EXTERNAL_CMAKE_INSTALL_PREFIX}
                     -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
                     -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}
-                    -DUSE_STATIC_RUNTIME=$<$<BOOL:${BUILD_SHARED_LIBS}>:OFF;ON>
+                    -DUSE_STATIC_RUNTIME=${DCM2NIIX_USE_STATIC_RUNTIME}
                     -DCMAKE_C_FLAGS=-fPIC
                     -DCMAKE_CXX_FLAGS=-fPIC
                     -DUSE_JNIFTI=OFF

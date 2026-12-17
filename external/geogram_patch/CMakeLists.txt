@@ -31,8 +31,8 @@ else()
 project(Geogram VERSION "${VORPALINE_VERSION_PLAIN}")
 endif()
 
-# NIBRARY PATCH: Force static MSVC runtime for all targets defined below
-if(MSVC)
+# NIBRARY PATCH: Use static MSVC runtime for all targets defined below, unless nibrary sets another one
+if(MSVC AND NOT CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 # --- INSERT END ---

@@ -87,6 +87,10 @@ bool NIBR::Surface::readVTKMeshHeader()
 bool NIBR::Surface::readGIIMeshHeader()
 {
     gifti_image *gifti = gifti_read_image(filePath.c_str(), 0);
+    if (gifti == NULL) {
+        disp(MSG_ERROR,"Failed to read file: %s", filePath.c_str());
+        return false;
+    }
     bool trianDataFound = false;
     bool pointDataFound = false;
 
@@ -306,6 +310,10 @@ bool NIBR::Surface::readVTKMesh()
 bool NIBR::Surface::readGIIMesh()
 {
     gifti_image *gifti = gifti_read_image(filePath.c_str(), 1);
+    if (gifti == NULL) {
+        disp(MSG_ERROR,"Failed to read file: %s", filePath.c_str());
+        return false;
+    }
     for (int i = 0; i < gifti->numDA; i++)
     {
         if (gifti->darray[i]->intent == NIFTI_INTENT_POINTSET)

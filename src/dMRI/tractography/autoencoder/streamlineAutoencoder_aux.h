@@ -14,7 +14,7 @@ namespace NIBR
     typedef enum {
         SAE_UNKNOWN,
         SAE_1D,
-        SAE_FINSR,
+        SAE_FINSR
     } ModelType;
 
     struct StreamlineAutoencoderDefinition {

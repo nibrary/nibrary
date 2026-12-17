@@ -5,6 +5,7 @@
 #include "pathway/parseRule.h"
 #include "tracker/tracker.h"
 #include "tracker/trackerThread.h"
+#include <atomic>
 #include <climits>
 #include <cstdint>
 #include <ostream>
@@ -737,8 +738,10 @@ void Trekker::run(void* writer) {
 
     
     // Print progress
+    std::atomic<bool> trackingFinished{false};
     std::thread coreThread([&]() {
         NIBR::MT::MTRUN(TRACKER::seed.getMaxTrackerCount(), runTrekker,TRACKER::seed.getCount());
+        trackingFinished = true;
     });
 
     // Hide message below VERBOSE_INFO
@@ -805,8 +808,8 @@ void Trekker::run(void* writer) {
         };
 
 
-        NIBR::MT::FINISHEDTASKCOUNT() = 0;
-        while ((!TRACKER::countIsReached) && (TRACKER::seed.getMaxTrackerCount()>long(MT::FINISHEDTASKCOUNT().load())) )
+        // MTRUN resets FINISHEDTASKCOUNT when it starts. It must not be reset here, since tracking is already running.
+        do
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
@@ -814,12 +817,20 @@ void Trekker::run(void* writer) {
 
             if(!TRACKER::isWithinTimeLimits()) MT::FINISHEDTASKCOUNT().store(TRACKER::seed.getMaxTrackerCount());
     
-        }
+        } while (!trackingFinished);
 
         std::cout << std::endl;
 
         if (TRACKER::idletimeLimitReached) std::cout << preamble << "Reached idle time limit." << "\033[0m" << std::endl << std::flush;
         if (TRACKER::runtimeLimitReached)  std::cout << preamble << "Reached run time limit."  << "\033[0m" << std::endl << std::flush;
+
+    } else {
+
+        // Time limits must be enforced also when the progress is not displayed
+        while (!trackingFinished) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if(!TRACKER::isWithinTimeLimits()) MT::FINISHEDTASKCOUNT().store(TRACKER::seed.getMaxTrackerCount());
+        }
 
     }
 

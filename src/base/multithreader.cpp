@@ -217,7 +217,7 @@ void NIBR::MT::MTRUN(std::size_t range, int numberOfThreads, std::function<bool(
 
             std::size_t taskIndex = finishedTaskCount.fetch_add(1); // assigns the previous value before adding 1
 
-            if ( (finishedTaskCount >= range) || (finishedTaskCountToStop >= stopLim) ) break;  // No more tasks left
+            if ( (taskIndex >= range) || (finishedTaskCountToStop >= stopLim) ) break;  // No more tasks left
 
             try {
                 TASK task = {taskIndex, threadNo};
@@ -253,6 +253,9 @@ void NIBR::MT::MTRUN(std::size_t range, int numberOfThreads, std::function<bool(
 void NIBR::MT::MTRUN(std::size_t range, int numberOfThreads, std::string message, std::function<void(const TASK&, Barrier&)> f)
 {
 
+    // Reset before starting the threads. Otherwise finished tasks can be forgotten, and the progress loop below never ends.
+    finishedTaskCount = 0;
+
     std::thread coreThread([&]() {
         MTRUN(range, numberOfThreads, f);
     });
@@ -273,7 +276,6 @@ void NIBR::MT::MTRUN(std::size_t range, int numberOfThreads, std::string message
         }
         std::cout << preamble << message << ": " << std::fixed << std::setprecision(2) << float(begCount) * progressScaler << "%" << "\033[0m" << std::flush;
 
-        finishedTaskCount = 0;
         while (range>finishedTaskCount)
         {
             float curCount = finishedTaskCount + begCount;
@@ -300,6 +302,10 @@ void NIBR::MT::MTRUN(std::size_t range, int numberOfThreads, std::string message
 void NIBR::MT::MTRUN(std::size_t range, int numberOfThreads, std::string message, std::function<bool(const TASK&, Barrier&)> f, std::size_t stopLim)
 {
 
+    // Reset before starting the threads. Otherwise finished tasks can be forgotten, and the progress loop below never ends.
+    finishedTaskCount       = 0;
+    finishedTaskCountToStop = 0;
+
     std::thread coreThread([&]() {
         MTRUN(range, numberOfThreads, f, stopLim);
     });
@@ -314,8 +320,6 @@ void NIBR::MT::MTRUN(std::size_t range, int numberOfThreads, std::string message
         std::cout << preamble << message << " (total)   : 0%" << "\033[0m" << std::flush;
 
 
-        finishedTaskCount           = 0;
-        finishedTaskCountToStop     = 0;
         float localTaskCount        = 0;
         float localTaskCountToStop  = 0;
         float progressScaler        = 100.0f/float(range);

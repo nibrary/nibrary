@@ -9,8 +9,8 @@ cmake_policy(SET CMP0048 NEW)
 ##############################################################################
 set(VORPALINE_VERSION_RC FALSE)
 set(VORPALINE_VERSION_MAJOR 1)
-set(VORPALINE_VERSION_MINOR 9)
-set(VORPALINE_VERSION_PATCH 7)
+set(VORPALINE_VERSION_MINOR 10)
+set(VORPALINE_VERSION_PATCH 2)
 
 set(VORPALINE_VERSION_PLAIN ${VORPALINE_VERSION_MAJOR}.${VORPALINE_VERSION_MINOR}.${VORPALINE_VERSION_PATCH})
 if(VORPALINE_VERSION_RC)
@@ -35,6 +35,14 @@ endif()
 if(MSVC AND NOT CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
+
+# NIBRARY PATCH: with GCC, geogram's parallel sorting needs TBB, so turn it off
+if(NOT MSVC)
+    add_compile_definitions(GEO_NO_PARALLEL_STL)
+endif()
+if(NOT GEOGRAM_WITH_TBB)
+    add_library(tbb INTERFACE) # geogram always links "tbb" on Linux
+endif()
 # --- INSERT END ---
 
 if(GEOGRAM_FOR_DEBIAN)
@@ -58,6 +66,7 @@ option(GEOGRAM_WITH_FPG "Predicate generator (Sylvain Pion's FPG)" OFF)
 option(GEOGRAM_USE_SYSTEM_GLFW3 "Use the version of GLFW3 installed in the system if found" OFF)
 option(GEOGRAM_WITH_GARGANTUA "64-bit indices" OFF)
 option(GEOGRAM_WITH_TBB "Use TBB for multi-threading" OFF)
+option(GEOGRAM_WITH_DETERMINISTIC_CVT "Make CVT/remeshing deterministic (independent of thread count)" OFF)
 option(GEOGRAM_FOR_DEBIAN "Build geogram for Debian packaging")
 include(cmake/geo_detect_platform.cmake)
 endif()

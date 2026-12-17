@@ -5,22 +5,33 @@ SET(GEOGRAM_MIN_VERSION "1.10.2" CACHE STRING "Minimum geogram version")
 include("${CMAKE_CURRENT_LIST_DIR}/utils.cmake")
 
 # Try to use the system library if exists
+set(GEOGRAM_FOUND FALSE)
+
 if (USE_SYSTEM_GEOGRAM)
 
-    find_package(Geogram ${GEOGRAM_MIN_VERSION} QUIET)
+    # Oldest system version that nibrary was tested with
+    set(GEOGRAM_SYSTEM_MIN_VERSION "1.10.1")
 
-    if (GEOGRAM_FOUND)
+    # Geogram does not provide a CMake package with version information, but it installs a pkg-config file
+    find_package(PkgConfig QUIET)
+
+    if (PKG_CONFIG_FOUND)
+        pkg_check_modules(SYSTEM_GEOGRAM QUIET "geogram1>=${GEOGRAM_SYSTEM_MIN_VERSION}")
+    endif()
+
+    if (SYSTEM_GEOGRAM_FOUND)
+        find_path(SYSTEM_GEOGRAM_HEADERS geogram/mesh/mesh.h HINTS ${SYSTEM_GEOGRAM_INCLUDEDIR} PATH_SUFFIXES geogram1)
+        find_library(SYSTEM_GEOGRAM_LIB geogram HINTS ${SYSTEM_GEOGRAM_LIBDIR} ${SYSTEM_GEOGRAM_LIBRARY_DIRS})
+    endif()
+
+    if (SYSTEM_GEOGRAM_HEADERS AND SYSTEM_GEOGRAM_LIB)
+        set(GEOGRAM_FOUND TRUE)
         set(BUILDING_GEOGRAM_FROM_SOURCE FALSE CACHE INTERNAL "Using system geogram")
-        set(GEOGRAM_INCLUDE_DIR ${GEOGRAM_INCLUDE_DIR} CACHE INTERNAL "")
-        set(GEOGRAM_LIBRARY ${GEOGRAM_LIBRARY} CACHE INTERNAL "")
-        
-        # mesh_fill_holes function actually uses a geogram .cpp file, which is not ideal but
-        # for now, this was found to be good solution. Until we have a better solution,
-        # we will download the source and compile geogram. So system package is not used for now.
-        conditional_copy_file("${CMAKE_SOURCE_DIR}/external/geogram_patch/mesh_fill_holes.cpp" "${CMAKE_SOURCE_DIR}/external/geogram/mesh/mesh_fill_holes.cpp")
-        message(STATUS "Using system geogram")
+        set(GEOGRAM_INCLUDE_DIR ${SYSTEM_GEOGRAM_HEADERS} CACHE INTERNAL "")
+        set(GEOGRAM_LIBRARY ${SYSTEM_GEOGRAM_LIB} CACHE INTERNAL "")
+        message(STATUS "Using system geogram ${SYSTEM_GEOGRAM_VERSION} from ${GEOGRAM_LIBRARY}")
     else()
-        message(STATUS "Geogram not found")
+        message(STATUS "System geogram (>= ${GEOGRAM_SYSTEM_MIN_VERSION}) not found")
     endif()
 
 endif()
@@ -171,9 +182,6 @@ if(BUILDING_GEOGRAM_FROM_SOURCE)
         ALWAYS 0 # This ensures the step is only run when the DEPENDEES are updated, not every build
     )
 
-    # We will for now set this as follows, not as ${CMAKE_INSTALL_PREFIX}/include/geogram
-    # This is because mesh_fill_holes function actually uses a geogram .cpp file, which is not ideal but
-    # for now, this was found to be working solution. Until we have a better solution, let's keep the line below.
     set(GEOGRAM_INCLUDE_DIR ${GEOGRAM_SOURCE_DIR}/src/lib CACHE INTERNAL "Geogram include directory")
     
     if(BUILD_SHARED_LIBS)

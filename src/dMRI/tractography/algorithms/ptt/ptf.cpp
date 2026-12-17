@@ -91,9 +91,13 @@ void PTF::print() {
 
 float PTF::calcLocalDataSupport(float* _p, float* _dir) {
 
-    float fodSupport = TRACKER::params_ptt.img_FOD->getFODamp(_p,_dir);
+    if ((TRACKER::params_ptt.usePeaks) && ((*TRACKER::params_ptt.img_peaks_mask)(_p)>0)){
+        float peak[3];
+        (*TRACKER::params_ptt.img_peaks)(_p,peak);
+        return std::fabs(dot(peak,_dir));
+    }
 
-    return fodSupport;
+    return TRACKER::params_ptt.img_FOD->getFODamp(_p,_dir);
 
 }
 
@@ -327,7 +331,7 @@ float PTF::getInitCandidate(float *initDir) {
         // First part of the probe
         likelihood = 0.0;
         
-        if (tracker->probeCount==1) {
+        if (TRACKER::params_ptt.probeCount==1) {
             likelihood = calcLocalDataSupport(p,F[0]);
         } else {
             

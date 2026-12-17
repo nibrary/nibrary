@@ -97,9 +97,14 @@ public:
 	// Parameter mask
 	std::string           	    img_param_mask_path{""};
 
+		// Superpeak options
+	std::string           	    img_peaks_path{""};
+
 
 	// Derived parameters
 	FOD_Image*           	 	img_FOD{NULL};
+	Image<float>*      	 	    img_peaks{NULL};
+	Image<bool>*      	 	    img_peaks_mask{NULL};
 	Image<bool>*    	 	    img_param_mask{NULL};
 
 	Image<float>*      	 	    outputStep_img{NULL};
@@ -120,9 +125,10 @@ public:
 	Image<float>*      	 	    probeQuality_img{NULL};
 
 	bool                 		checkWeakLinks{false};
-
 	float                		maxCurvature_global{NAN};
 	float 				 		modMinDataSupport_global{NAN};
+
+	bool                        usePeaks{false};
 
 	int 												cdfVertCnt;
 	int 												cdfFaceCnt;

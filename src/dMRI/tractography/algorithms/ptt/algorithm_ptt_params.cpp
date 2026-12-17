@@ -45,6 +45,62 @@ bool Params_PTT::update() {
 		
 	}
 
+	if ( (img_peaks==NULL) || ((img_peaks!=NULL) && (img_peaks->filePath != img_peaks_path)) ) {
+
+		
+		if (img_peaks!=NULL) {
+			delete img_peaks;
+			delete img_peaks_mask;
+			img_peaks 		= NULL;
+			img_peaks_mask  = NULL;
+		}
+
+		if (img_peaks_path == "") {
+
+			usePeaks = false;
+
+		} else {
+
+			int indexOrder[7];	
+			indexOrder[0] = 3;
+			indexOrder[1] = 0;
+			indexOrder[2] = 1;
+			indexOrder[3] = 2;
+			indexOrder[4] = 4;
+			indexOrder[5] = 5;
+			indexOrder[6] = 6;
+
+			img_peaks 	   = new Image<float>(img_peaks_path,indexOrder);
+			img_peaks_mask = new Image<bool>();
+
+			if(!img_peaks->read()) {
+				disp(MSG_ERROR, "Can't read superpeaks image");
+				return false;		
+			}
+
+			if (img_peaks->valCnt != 3) {
+				disp(MSG_ERROR, "Superpeaks has to be 4D image");
+				return false;		
+			}
+		
+			std::vector<int> imgDims({int(img_peaks->imgDims[0]),int(img_peaks->imgDims[1]),int(img_peaks->imgDims[2])});
+			img_peaks_mask->createFromBoundingBox(3, img_peaks->getBoundingBox(), imgDims, true);
+
+			auto makePeakMask = [&](NIBR::MT::TASK task)->void {
+				float x = *(img_peaks->at(task.no,0));
+				float y = *(img_peaks->at(task.no,1));
+				float z = *(img_peaks->at(task.no,2));
+				
+				img_peaks_mask->data[task.no] = !( (x == 0.0f) && (y == 0.0f) && (z == 0.0f) );
+
+			};
+    		MT::MTRUN(img_peaks_mask->voxCnt,makePeakMask);
+
+			usePeaks = true;
+		}
+
+	}
+
 	if ( (img_param_mask==NULL) || ((img_param_mask!=NULL) && (img_param_mask->filePath != img_param_mask_path)) ) {
 		
 		delete_img(img_param_mask);
@@ -170,6 +226,23 @@ void Params_PTT::clear() {
 	delete_img(probeQuality_img);
 
 	disp(MSG_DEBUG,"PTT parameters cleared.");
+
+
+	if (img_FOD!=NULL) {
+		delete img_FOD;
+		img_FOD = NULL;
+	}
+
+	if (img_peaks!=NULL) {
+		delete img_peaks;
+		img_peaks = NULL;
+	}
+
+	if (img_peaks_mask!=NULL) {
+		delete img_peaks_mask;
+		img_peaks_mask = NULL;
+	}
+
 
 }
 

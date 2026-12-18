@@ -8,6 +8,7 @@
 
 // anat
 #include "anat/anatSurf.h"
+#include "anat/wm/wm.h"
 #include "anat/xact/prepXact.h"
 
 // dMRI

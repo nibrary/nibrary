@@ -1,5 +1,7 @@
 #include "pathway.h"
 #include "pathwayRule.h"
+#include <cfloat>
+#include <climits>
 #include <cstdint>
 #include <type_traits>
 #include <vector>
@@ -384,7 +386,7 @@ bool NIBR::Pathway::add(PathwayRule prule) {
             disp(MSG_DETAIL,"Checking discretization");
 
             if (prule.surfaceDiscretizationRes<=0) {
-                disp(MSG_ERROR,"Surface discretization resolution can't be negative, which is currently %.2f", prule.surfaceDiscretizationRes);
+                disp(MSG_ERROR,"Surface discretization resolution must be positive, but it is %.2f", prule.surfaceDiscretizationRes);
                 return cleanExit();
             }
 
@@ -506,6 +508,16 @@ bool NIBR::Pathway::add(PathwayRule prule) {
                 
                 if ((prule.surfaceFieldName4Dens!=""))        densField = tmpSurf->readField(prule.surfaceFieldName4Dens);
                 densField.name = "dens";
+                if (densField.owner == NOTSET) {
+                    disp(MSG_ERROR,"Can't read surface density");
+                    tmpSurf->clearField(*dataField);
+                    delete dataField;
+                    dataField = NULL;
+                    delete tmpSurf;
+                    return cleanExit();
+                }
+                // Densities are used as float. Convert before averaging, so int values on vertices are not truncated.
+                tmpSurf->convert2FloatField(densField);
                 disp(MSG_DETAIL,"Converting to face field");
                 tmpSurf->convert2FaceField(densField);
             }
@@ -539,29 +551,41 @@ bool NIBR::Pathway::add(PathwayRule prule) {
                 maskField.name = "mask";
 
                 if ((maskField.fdata == NULL) && (maskField.idata == NULL)) {
-                    disp(MSG_WARN, "Surface mask empty");
+                    disp(MSG_ERROR, "Can't read surface mask");
+                    tmpSurf->clearField(*dataField);
+                    tmpSurf->clearField( densField);
+                    delete dataField;
+                    dataField = NULL;
+                    delete tmpSurf;
+                    return cleanExit();
                 }
             }
 
             // Applying mask
             disp(MSG_DETAIL,"Applying mask if needed");
+            // selectVertices only works with int fields. So float fields are first converted to int, with 1 for the selected values.
+            if (maskField.fdata != NULL) {
+                if (prule.useLabel) {
+                    surfaceFieldThreshold(tmpSurf, &maskField, float(prule.label), float(prule.label));
+                } else {
+                    surfaceFieldThreshold(tmpSurf, &maskField, nextafterf(0.0f, 1.0f), FLT_MAX);
+                }
+                tmpSurf->convert2IntField(maskField);
+            } else if ((maskField.idata != NULL) && prule.useLabel) {
+                surfaceFieldThreshold(tmpSurf, &maskField, prule.label, prule.label);
+            }
+
             // Masking is done by marking vertices to select
             switch (maskField.owner) {
                 case NOTSET:
                     break;
                 case VERTEX: {
-                    if (prule.useLabel) {
-                        surfaceFieldThreshold(tmpSurf, &maskField, prule.label, prule.label);
-                    }
-                    surfaceFieldThreshold(tmpSurf, &maskField, nextafterf(0.0f, 1.0f), FLT_MAX);
+                    surfaceFieldThreshold(tmpSurf, &maskField, 1, INT_MAX);
                     break;
                 }
                 case FACE: {
-                    if (prule.useLabel) {
-                        surfaceFieldThreshold(tmpSurf, &maskField, prule.label, prule.label);
-                    }
                     tmpSurf->convert2VertField(maskField);
-                    surfaceFieldThreshold(tmpSurf, &maskField, nextafterf(0.0f, 1.0f), FLT_MAX);
+                    surfaceFieldThreshold(tmpSurf, &maskField, 1, INT_MAX);
                     break;
                 }
             }
@@ -580,6 +604,17 @@ bool NIBR::Pathway::add(PathwayRule prule) {
                 *dataField = surfSrc->copyField("data");
                  densField = surfSrc->copyField("dens");
                 tmpSurf->clearField(maskField);
+
+                if ((surfSrc->nv < 1) || (surfSrc->nf < 1)) {
+                    disp(MSG_ERROR,"No part of the surface is within the mask: %s", prule.surfaceSource.c_str());
+                    surfSrc->clearField(*dataField);
+                    surfSrc->clearField( densField);
+                    delete dataField;
+                    dataField = NULL;
+                    delete surfSrc;
+                    delete tmpSurf;
+                    return cleanExit();
+                }
             } else {
                 surfSrc = new Surface(*tmpSurf);
             }
@@ -659,7 +694,7 @@ bool NIBR::Pathway::add(PathwayRule prule) {
                     dataDone = true;
                 }
             } else {
-                tmpSurf->clearField(*dataField);
+                surfSrc->clearField(*dataField);    // dataField and densField match surfSrc, which is smaller than tmpSurf if there is a mask
                 delete dataField;
                 dataField = NULL;
             }
@@ -684,25 +719,27 @@ bool NIBR::Pathway::add(PathwayRule prule) {
                     seedingFailed   = !seedDef->setSeed(surf.back(),prule.surfaceDiscretizationRes);
                 }
 
+                if (!seedingFailed && (densField.owner!=NOTSET)) {
+                    if (surfSrc->interpretAs2D) {
+                        auto densVec  = surfSrc->readFloatFieldData(densField,0);
+                        seedingFailed = !seedDef->useDensity(densVec);
+                    } else {
+                        disp(MSG_WARN,"Surface densities are only used for seed surfaces that are interpreted as 2D. Seeding uniformly inside the surface.");
+                    }
+                }
+
                 if (seedingFailed) {
-                    if (!srcDone) { delete surf.back();}
-                    tmpSurf->clearField(*dataField);
-                    tmpSurf->clearField( densField);
+                    if (dataField != NULL) surfSrc->clearField(*dataField);
+                    surfSrc->clearField(densField);
                     delete dataField;
                     dataField = NULL;
+                    delete seedDef;
+                    if (!srcDone) { delete surf.back();}
                     delete tmpSurf;
                     return cleanExit();
                 }
 
                 if (surfSrc->interpretAs2D) {
-
-                    if (densField.owner!=NOTSET) {
-                        surf.back()->convert2FaceField(densField);
-                        auto densVec = surf.back()->readFloatFieldData(densField,0);
-                        seedDef->useDensity(densVec);
-                        tmpSurf->clearField(densField);
-                    }
-
                     seedDef->useSurfNorm(prule.surface4SeedUseNormForDir);
                 }
 
@@ -712,7 +749,7 @@ bool NIBR::Pathway::add(PathwayRule prule) {
             }
 
             disp(MSG_DETAIL,"Clearing density field if needed");
-            tmpSurf->clearField(densField);
+            surfSrc->clearField(densField);
             delete tmpSurf;
 
         }

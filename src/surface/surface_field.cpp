@@ -547,7 +547,8 @@ void NIBR::Surface::convert2IntField(SurfaceField& field) {
         delete[] field.fdata[n];
     }
     delete[] field.fdata;
-    field.fdata = NULL;
+    field.fdata    = NULL;
+    field.datatype = "int";
 
 }
 
@@ -569,7 +570,8 @@ void NIBR::Surface::convert2FloatField(SurfaceField& field) {
         delete[] field.idata[n];
     }
     delete[] field.idata;
-    field.idata = NULL;
+    field.idata    = NULL;
+    field.datatype = "float";
     
 }
 

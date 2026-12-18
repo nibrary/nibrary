@@ -23,6 +23,25 @@
 using namespace NIBR;
 
 namespace {
+
+// trx-cpp can't load files without streamlines, so these are detected from their headers
+bool isEmptyTrx(const std::string& fileName)
+{
+    zip_t* archive = zip_open(fileName.c_str(), ZIP_RDONLY, nullptr);
+    if (archive == nullptr) return false;
+
+    bool isEmpty = false;
+    try {
+        const auto header = trx::load_header(archive);
+        isEmpty = header["NB_STREAMLINES"].is_number() && (header["NB_STREAMLINES"].int_value() == 0);
+    } catch (const std::exception&) {
+        isEmpty = false; // Errors are reported when the file is loaded
+    }
+
+    zip_discard(archive);
+    return isEmpty;
+}
+
 template <typename DT>
 void read_trx_batch(trx::TrxFile<DT>* trx,
                     std::size_t start_index,
@@ -171,7 +190,10 @@ std::map<std::string, std::vector<uint32_t>> NIBR::TractogramReader::getGroups()
 
 NIBR::TractogramReader::~TractogramReader()
 {
-    stop_producer = true;
+    {
+        std::lock_guard<std::mutex> lock(buffer_mutex); // Without the lock, the producer can miss the notification and wait forever
+        stop_producer = true;
+    }
     buffer_cv.notify_all();
     if (producerThread.joinable()) {
         producerThread.join();
@@ -250,7 +272,10 @@ bool NIBR::TractogramReader::initReader(std::string _fileName, bool _preload, bo
 
 		fileFormat 		= TCK;
 
-        fgets(dummy, strLength, file);
+        if (fgets(dummy, strLength, file) == nullptr) {
+            disp(MSG_ERROR, "Failed to read the header of %s", fileName.c_str());
+            return false;
+        }
         fileDescription = std::string(dummy);
         fileDescription.pop_back();
 
@@ -258,7 +283,10 @@ bool NIBR::TractogramReader::initReader(std::string _fileName, bool _preload, bo
 		long pos = 0;
 
 		do {
-			fgets(dummy, strLength, file);
+			if (fgets(dummy, strLength, file) == nullptr) {
+				disp(MSG_ERROR, "Reached the end of %s before finding the end of its header", fileName.c_str());
+				return false;
+			}
 			tmps = std::string(dummy);
 
 			std::size_t column = tmps.find_last_of(":");
@@ -289,7 +317,10 @@ bool NIBR::TractogramReader::initReader(std::string _fileName, bool _preload, bo
 
 		trkFileStruct trkFileHeader;
 
-		std::fread(&trkFileHeader, sizeof(trkFileStruct), 1, file);
+		if (std::fread(&trkFileHeader, sizeof(trkFileStruct), 1, file) != 1) {
+			disp(MSG_ERROR, "Failed to read the header of %s", fileName.c_str());
+			return false;
+		}
 
 		for(int i=0;i<4;++i)
 			for(int j=0;j<4;++j)
@@ -464,7 +495,7 @@ bool NIBR::TractogramReader::initReader(std::string _fileName, bool _preload, bo
         fileFormat      = TRX;
         fileDescription = "trx file";
 
-        try {
+        if (!isEmptyTrx(fileName)) try {
             trx_scalar_type = trx::detect_positions_scalar_type(fileName, trx::TrxScalarType::Float32);
             switch (trx_scalar_type) {
                 case trx::TrxScalarType::Float16:
@@ -546,7 +577,10 @@ void NIBR::TractogramReader::reset()
 
         // Signal the producer to stop its loop
         disp(MSG_DEBUG, "Signaled the producer to stop its loop");
-        stop_producer = true;
+        {
+            std::lock_guard<std::mutex> lock(buffer_mutex);
+            stop_producer = true;
+        }
         
         // Notify the producer in case it is sleeping in a wait() call
         disp(MSG_DEBUG, "Notified the producer in case it is sleeping in a wait() call");
@@ -644,7 +678,10 @@ void NIBR::TractogramReader::producerLoop()
 
     disp(MSG_DEBUG, "Producer finished.");
 
-    producer_finished = true;
+    {
+        std::lock_guard<std::mutex> lock(buffer_mutex); // Without the lock, readers can miss the notification and wait forever
+        producer_finished = true;
+    }
     buffer_cv.notify_all();
 }
 
@@ -1073,7 +1110,7 @@ const std::vector<uint64_t>& NIBR::TractogramReader::getNumberOfPoints()
         if (trx_float)      fill_points(trx_float);
         else if (trx_double) fill_points(trx_double);
         else if (trx_half)   fill_points(trx_half);
-        else {
+        else if (numberOfStreamlines > 0) {
             disp(MSG_ERROR, "TRX reader is not initialized for %s.", fileName.c_str());
         }
         return numberOfPoints;

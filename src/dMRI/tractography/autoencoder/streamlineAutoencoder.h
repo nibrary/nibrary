@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include "streamlineAutoencoder_aux.h"
 #include "dMRI/tractography/utility/resampleStreamline.h"
 
@@ -99,6 +100,12 @@ namespace NIBR
         }
         
 
+        // Make sure that the output has the size given in the model definition
+        if (encoded.numel() != int64_t(N) * latDimMultiplier * model.latDim) {
+            disp(MSG_ERROR, "Model gives %ld latent values for each input, but the latent dimension is set to %d. Please check the model definition.", long(encoded.numel() / (int64_t(N) * latDimMultiplier)), model.latDim);
+            return std::vector<std::vector<T>>();
+        }
+
         // Copy encoded tensor data to latent vector
         std::vector<std::vector<T>> latent(N, std::vector<T>(latDimMultiplier * model.latDim));
 
@@ -125,7 +132,7 @@ namespace NIBR
         int N = streamlines.size();
         if (N == 0) return std::vector<std::vector<T>>();
 
-        if (batchSize == 0) return encode_batch<T>(streamlines);
+        if (batchSize == 0) return encode_batch<T>(streamlines, performResampling);
 
         int batchCnt = (N < batchSize) ? 1 : (N + batchSize - 1) / batchSize;
 
@@ -133,8 +140,12 @@ namespace NIBR
 
         std::vector<std::vector<T>> latent(N, std::vector<T>(latDimMultiplier * model.latDim));
 
+        std::atomic<bool> failed{false};
+
         // Iterate through the whole tractogram in parallel
         auto run = [&](NIBR::MT::TASK task) -> void {
+
+            if (failed) return;
 
             int bas = ((int(task.no)+1)*batchSize < N) ? batchSize : (N-int(task.no)*batchSize);
             
@@ -148,6 +159,11 @@ namespace NIBR
             // 2. Call the helper function to perform the encoding
             auto latent_batch = encode_batch<T>(batch_streamlines, performResampling);
 
+            if (int(latent_batch.size()) != bas) {
+                failed = true;
+                return;
+            }
+
             disp(MSG_DETAIL,"Encoding completed");
 
             // 3. Copy the encoded tensor data to the main latent vector
@@ -157,6 +173,8 @@ namespace NIBR
 
         };
         NIBR::MT::MTRUN(batchCnt, "Encoding streamlines", run);
+
+        if (failed) return std::vector<std::vector<T>>();
 
         return latent;
 
@@ -188,6 +206,12 @@ namespace NIBR
             decoded = module.get_method("decode")(inputs).toTensor().to(torch::kCPU).contiguous();
         }
         
+
+        // Make sure that the output has the size given in the model definition
+        if (decoded.numel() != int64_t(N) * 3 * model.inpDim) {
+            disp(MSG_ERROR, "Model gives %ld values for each streamline, but %d are expected for the input dimension of %d. Please check the model definition.", long(decoded.numel() / N), 3*model.inpDim, model.inpDim);
+            return NIBR::StreamlineBatch();
+        }
 
         // 3. Unpack the output tensor into the final C++ streamline format
         NIBR::StreamlineBatch streamlines(N);
@@ -222,15 +246,20 @@ namespace NIBR
         int N = latent.size();
         if (N == 0) return NIBR::StreamlineBatch();
 
-        if (batchSize == 0) return decode_batch<T>(latent,useSecondHalf);
+        if (batchSize == 0) return decode_batch<T>(latent,useSecondHalf,resampleStepSize);
 
         int batchCnt = (N < batchSize) ? 1 : (N + batchSize - 1) / batchSize;
         
         // 1. Pre-allocate the entire output vector to allow for parallel writes.
         NIBR::StreamlineBatch streamlines(N);
 
+        std::atomic<bool> failed{false};
+
         // 2. Define the lambda for parallel execution.
         auto run = [&](NIBR::MT::TASK task) -> void {
+
+            if (failed) return;
+
             int idx = task.no * batchSize;
             int bas = std::min(batchSize, N - idx);
 
@@ -239,6 +268,11 @@ namespace NIBR
 
             // Call the helper to decode this single batch.
             NIBR::StreamlineBatch decoded_batch = decode_batch<T>(latent_batch,useSecondHalf,resampleStepSize);
+
+            if (int(decoded_batch.size()) != bas) {
+                failed = true;
+                return;
+            }
 
             // Copy the batch results into the correct slice of the pre-allocated output vector.
             for (int i = 0; i < bas; ++i) {
@@ -249,6 +283,8 @@ namespace NIBR
         
         // 3. Run the parallel processing.
         NIBR::MT::MTRUN(batchCnt, "Decoding streamlines", run);
+
+        if (failed) return NIBR::StreamlineBatch();
 
         return streamlines;
     }

@@ -10,6 +10,8 @@
 #include <stdarg.h>
 #include <iomanip>
 #include <functional>
+#include <atomic>
+#include <cstddef>
     
 #if defined(_WIN32)
     #define FUNC_NAME __FUNCTION__
@@ -110,6 +112,10 @@ namespace NIBR
     void enableTerminalOutput();
 
     int disp(MESSAGE msg, const char *format, ...);
+
+    // Number of fatal and error messages so far. These are counted at every verbose level, including when they are not displayed.
+    std::atomic<std::size_t>& ERROR_COUNT();
+
     int disp(PROGRESS_MESSAGE msg, const char *format, ...);
     void wait(const char *format, ...);
 

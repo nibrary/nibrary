@@ -37,7 +37,7 @@ bool NIBR::decodeAndSave(std::string inp, std::string out, bool force, Streamlin
         ifs.close();
 
         // 2. Call decode
-        NIBR::Tractogram streamlines = model.decode<T>(latent, batchSize, resampleStepSize);
+        NIBR::Tractogram streamlines = model.decode<T>(latent, batchSize, false, resampleStepSize);
 
         if (streamlines.empty()) {
             disp(MSG_ERROR, "Decoding failed or produced no streamlines.");

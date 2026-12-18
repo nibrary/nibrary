@@ -193,7 +193,7 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
                     }
                 }
                 if (!foundPointOutOfBoundary) {
-                    disp(MSG_ERROR,"Expected point along the boundary was not found");
+                    disp(MSG_WARN,"Expected point along the boundary was not found");
                 }
                 // disp(MSG_DEBUG,"boundaryTransitionDist towards outside: %.12f", boundaryTransitionDist);
             }
@@ -210,7 +210,7 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
                     }
                 }
                 if (!foundPointOutOfBoundary) {
-                    disp(MSG_ERROR,"Expected point along the boundary was not found");
+                    disp(MSG_WARN,"Expected point along the boundary was not found");
                 }
                 // disp(MSG_DEBUG,"boundaryTransitionDist towards outside: %.12f", boundaryTransitionDist);
             }
@@ -226,7 +226,7 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
                     }
                 }
                 if (!foundPointOutOfBoundary) {
-                    disp(MSG_ERROR,"Expected point along the boundary was not found");
+                    disp(MSG_WARN,"Expected point along the boundary was not found");
                 }
                 // disp(MSG_DEBUG,"boundaryTransitionDist towards inside: %.12f", boundaryTransitionDist);
             }

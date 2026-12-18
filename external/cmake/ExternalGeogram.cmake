@@ -10,7 +10,7 @@ set(GEOGRAM_FOUND FALSE)
 if (USE_SYSTEM_GEOGRAM)
 
     # Oldest system version that nibrary was tested with
-    set(GEOGRAM_SYSTEM_MIN_VERSION "1.10.1")
+    set(GEOGRAM_SYSTEM_MIN_VERSION "1.10.2")
 
     # Geogram does not provide a CMake package with version information, but it installs a pkg-config file
     find_package(PkgConfig QUIET)

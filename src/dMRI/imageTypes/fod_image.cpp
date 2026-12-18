@@ -152,7 +152,7 @@ bool NIBR::FOD_Image::read() {
         SH_basis(Ylm,sphereCoords,shOrder,hasNoOddCoeffs);
     }
 
-    float* ddata = new float[nnt*voxCnt];
+    float* ddata = new float[nnt*voxCnt]();
     int    shNum = sh->getCoeffCount();
 
     auto loadingTask = [&](const NIBR::MT::TASK& task)->void {

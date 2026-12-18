@@ -281,20 +281,26 @@ NIBR::SurfaceField NIBR::Surface::makeFieldFromFile(std::string filePath, std::s
     // Read field values
     FILE *input;
 	input = fopen(filePath.c_str(),"rb");    
+
+    if (input == NULL) {
+        disp(MSG_ERROR,"Can't open file: %s", filePath.c_str());
+        return SurfaceField();
+    }
     
     float** fdata = NULL;
     int**   idata = NULL;
 
+    bool readOk = true;
     
     if (field.datatype == "float") {
         fdata = new float*[N];
         for (int n=0;n<N;n++) {
             fdata[n]     = new float[field.dimension];
             if (isASCII==false) {
-                std::fread(fdata[n],sizeof(float),field.dimension,input);
+                if (std::fread(fdata[n],sizeof(float),field.dimension,input) != std::size_t(field.dimension)) readOk = false;
             } else {
                 for (int d=0; d<field.dimension; d++) {
-                    std::fscanf(input,"%f",&fdata[n][d]);
+                    if (std::fscanf(input,"%f",&fdata[n][d]) != 1) readOk = false;
                 }
                 std::fscanf(input,"\n");
             }
@@ -305,10 +311,10 @@ NIBR::SurfaceField NIBR::Surface::makeFieldFromFile(std::string filePath, std::s
         for (int n=0;n<N;n++) {
             idata[n]     = new int[field.dimension];
             if (isASCII==false) {
-                std::fread(idata[n],sizeof(int),field.dimension,input);
+                if (std::fread(idata[n],sizeof(int),field.dimension,input) != std::size_t(field.dimension)) readOk = false;
             } else {
                 for (int d=0; d<field.dimension; d++) {
-                    std::fscanf(input,"%d",&idata[n][d]);
+                    if (std::fscanf(input,"%d",&idata[n][d]) != 1) readOk = false;
                 }
                 std::fscanf(input,"\n");
             }
@@ -316,6 +322,14 @@ NIBR::SurfaceField NIBR::Surface::makeFieldFromFile(std::string filePath, std::s
     }
     
     fclose(input);
+
+    if (!readOk) {
+        disp(MSG_ERROR,"File does not have enough values for the surface field: %s", filePath.c_str());
+        field.fdata = fdata;
+        field.idata = idata;
+        clearField(field);
+        return SurfaceField();
+    }
 
     if (!LUTfname.empty()) {
 

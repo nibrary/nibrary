@@ -1,4 +1,6 @@
 #include "stringOperations.h"
+#include <cmath>
+#include <limits>
 #include <regex>
 
 using namespace NIBR;
@@ -45,6 +47,7 @@ double NIBR::isNumber(const std::string &s)
 
 }
 
+// Returns false if the input is not made of four complete and finite numbers
 std::tuple<bool,Point3D,float> NIBR::getCenterAndRadius(std::string inp) {
     
     Point3D p = {0,0,0};
@@ -52,19 +55,22 @@ std::tuple<bool,Point3D,float> NIBR::getCenterAndRadius(std::string inp) {
 
     std::vector<std::string> vals = NIBR::splitString(inp, ',');
 
-    if (vals.size()!=4) {
-        return std::make_tuple(false,p,r);
-    } else {
+    // std::stod ignores what follows the number, so "10mm" would otherwise be read as 10
+    auto parseValue = [](const std::string& s, float& out) -> bool {
         try {
-            p[0] = std::stof(vals[0]);
-            p[1] = std::stof(vals[1]);
-            p[2] = std::stof(vals[2]);
-            r    = std::stof(vals[3]);
-            return std::make_tuple(true,p,r);
+            std::size_t end = 0;
+            double      val = std::stod(s, &end);
+            if (s.find_first_not_of(" \t", end) != std::string::npos) return false;
+            if (!(std::fabs(val) <= double(std::numeric_limits<float>::max()))) return false; // Also true for NAN
+            out = float(val);
+            return true;
         }
-        catch (const std::invalid_argument&) {
-            return std::make_tuple(false,p,r);
-        }
-    }
+        catch (const std::invalid_argument&) { return false; }
+        catch (const std::out_of_range&)     { return false; }
+    };
+
+    bool isValid = (vals.size()==4) && parseValue(vals[0],p[0]) && parseValue(vals[1],p[1]) && parseValue(vals[2],p[2]) && parseValue(vals[3],r);
+
+    return std::make_tuple(isValid,p,r);
 
 }

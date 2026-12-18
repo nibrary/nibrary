@@ -331,7 +331,7 @@ std::vector<NIBR::TractogramField> NIBR::readTractogramFields(TractogramReader& 
                             if (std::string(type)=="int") {
                                 std::fread(&tmpi,sizeof(int),1,input); 
                                 swapByteOrder(tmpi);
-                                fdata[s][l][d] = tmpi;
+                                idata[s][l][d] = tmpi;
                             }
                         }
 
@@ -729,7 +729,7 @@ TractogramField NIBR::readTractogramField(TractogramReader& tractogram,std::stri
                                 if (std::string(type)=="int") {
                                     std::fread(&tmpi,sizeof(int),1,input); 
                                     swapByteOrder(tmpi);
-                                    fdata[s][l][d] = tmpi;
+                                    idata[s][l][d] = tmpi;
                                 }
                             }
 
@@ -1157,21 +1157,28 @@ TractogramField NIBR::makeTractogramFieldFromFile(TractogramReader& tractogram, 
     FILE *input;
 	input = fopen(filePath.c_str(),"rb");
 
+    if (input == NULL) {
+        disp(MSG_ERROR,"Can't open file: %s", filePath.c_str());
+        return TractogramField();
+    }
+
+    bool readOk = true;
+
     auto readStreamlineData = [&](auto data, auto t) {
         for (size_t s = 0; s < tractogram.numberOfStreamlines; s++) {
             data[s] = new decltype(t)[field.dimension];
 
             if (!isASCII) {
-                std::fread(data[s], sizeof(decltype(t)), field.dimension, input);
+                if (std::fread(data[s], sizeof(decltype(t)), field.dimension, input) != size_t(field.dimension)) readOk = false;
             } else {
                 for (int d = 0; d < field.dimension; d++) {
                     if (field.datatype == FLOAT32_DT) {
-                        float tmp;
-                        std::fscanf(input, "%f", &tmp);
+                        float tmp = 0;
+                        if (std::fscanf(input, "%f", &tmp) != 1) readOk = false;
                         data[s][d] = tmp;
                     } else if (field.datatype == INT32_DT) {
-                        int tmp;
-                        std::fscanf(input, "%i", &tmp);
+                        int tmp = 0;
+                        if (std::fscanf(input, "%i", &tmp) != 1) readOk = false;
                         data[s][d] = tmp;
                     }
                 }
@@ -1194,16 +1201,16 @@ TractogramField NIBR::makeTractogramFieldFromFile(TractogramReader& tractogram, 
                 data[s][l] = new decltype(t)[field.dimension];
                 
                 if (!isASCII) {
-                    std::fread(data[s][l], sizeof(decltype(t)), field.dimension, input);
+                    if (std::fread(data[s][l], sizeof(decltype(t)), field.dimension, input) != size_t(field.dimension)) readOk = false;
                 } else {
                     for (int d = 0; d < field.dimension; d++) {
                         if (field.datatype == FLOAT32_DT) {
-                            float tmp;
-                            std::fscanf(input, "%f", &tmp);
+                            float tmp = 0;
+                            if (std::fscanf(input, "%f", &tmp) != 1) readOk = false;
                             data[s][l][d] = tmp;
                         } else if (field.datatype == INT32_DT) {
-                            int tmp;
-                            std::fscanf(input, "%i", &tmp);
+                            int tmp = 0;
+                            if (std::fscanf(input, "%i", &tmp) != 1) readOk = false;
                             data[s][l][d] = tmp;
                         }
                     }
@@ -1248,6 +1255,11 @@ TractogramField NIBR::makeTractogramFieldFromFile(TractogramReader& tractogram, 
     
     fclose(input);
 
+    if (!readOk) {
+        disp(MSG_ERROR,"File does not have enough values for the field: %s", filePath.c_str());
+        clearField(field,tractogram);
+        return TractogramField();
+    }
 
     disp(MSG_DEBUG,"field.name  %s", field.name.c_str());
     if (field.owner == POINT_OWNER)         disp(MSG_DEBUG,"field.owner POINT");

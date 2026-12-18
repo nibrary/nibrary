@@ -4,8 +4,17 @@
 
 using namespace NIBR;
 
+std::atomic<std::size_t>& NIBR::ERROR_COUNT()
+{
+    static std::atomic<std::size_t> errorCount{0};
+    return errorCount;
+}
+
 int NIBR::disp(MESSAGE msg, const char *format, ...) 
 {
+
+    if ((msg.type == msg_fatal) || (msg.type == msg_error))
+        ERROR_COUNT()++;
 
     if (int(NIBR::VERBOSE())<=int(msg.type))
         return 0;

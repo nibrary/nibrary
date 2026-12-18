@@ -113,6 +113,27 @@ namespace NIBR
 
     }
 
+    // Weighted output. seg.data has the weight
+    template<typename T>
+    inline void processor_4segmentLength_sf_weighted(Tractogram2ImageMapper<T>* tim, int* gridPos, NIBR::Segment& seg) {
+
+        if (seg.length <= 0) return;
+
+        int64_t ind = tim->img->sub2ind(gridPos[0],gridPos[1],gridPos[2]);
+
+        {
+            std::lock_guard<std::mutex> lock( (tim->useMutexGrid) ? tim->mutexGrid[ind] : tim->mutexMap[ind]);
+
+            if (tim->grid[ind]==NULL) {
+                std::map<int64_t,float>* dirLength = new std::map<int64_t,float>();
+                tim->grid[ind] = ((void*)dirLength);   // Allocate memory here
+            }            
+            (*((std::map<int64_t,float>*)(tim->grid[ind])))[SF::coordinate2index(seg.dir)] += seg.length*(*(float*)(seg.data));
+
+        }
+
+    }
+
     template<typename T>
     inline void outputCompiler_4segmentLength_sf(Tractogram2ImageMapper<T>* tim) {
 

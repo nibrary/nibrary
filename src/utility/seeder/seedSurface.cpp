@@ -211,6 +211,7 @@ bool SeedSurface::useDensity(std::vector<float>& density_vec) {
     useDensInp = true;
 
     computeCDF();
+    computeMaxPossibleSeedCount(); // There are no seeds if all the densities are zero
 
     if (mode==SEED_SURFACE_MASK)                    mode = SEED_SURFACE_RS;
     if (mode==SEED_SURFACE_MASK_WITH_DIRECTIONS)    mode = SEED_SURFACE_RS_WITH_DIRECTIONS;

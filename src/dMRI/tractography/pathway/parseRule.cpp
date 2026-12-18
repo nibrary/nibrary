@@ -1,6 +1,9 @@
 #include "pathwayRule.h"
 #include "parseRule.h"
+#include <algorithm>
 #include <cfloat>
+#include <climits>
+#include <cmath>
 #include <cstdint>
 #include <regex>
 
@@ -63,6 +66,18 @@ int argCount(const std::vector<std::string>& inp, int q)
     // std::cout << std::endl;
     // NIBR::disp(MSG_INFO,"Found %d arguments", k);
     return k;
+}
+
+// Returns false if the input is not a complete integer
+static bool parseInteger(const std::string& s, int& out)
+{
+    try {
+        std::size_t end = 0;
+        out = std::stoi(s, &end);
+        return (end == s.size());
+    }
+    catch (const std::invalid_argument&) { return false; }
+    catch (const std::out_of_range&)     { return false; }
 }
 
 std::tuple<bool,bool> surfArgIs2D(const std::vector<std::string>& inp, int q) 
@@ -133,13 +148,17 @@ std::tuple<bool, std::string, std::string, std::string, double> surfArgHasMaskFi
         
         // Allow alphanumeric, underscore, dot, and hyphen in names
         const std::regex pattern1("^([a-zA-Z0-9_\\.-]+),(-?[0-9]+)$");
-        const std::regex pattern2("^([a-zA-Z0-9_\\.-]+),(VERT|FACE),(INT|FLOAT),(-?[0-9.]+)$");
+        // pattern2 has a file name, which can include a path. The data type is one of int, float or ascii.
+        const std::regex pattern2("^(.+),(VERT|FACE),(INT|FLOAT|ASCII),(-?[0-9.]+)$", std::regex::ECMAScript | std::regex::icase);
         std::smatch match;
+
+        const std::tuple<bool, std::string, std::string, std::string, double> notFound(false, "", "", "", std::numeric_limits<double>::quiet_NaN());
 
         // Check if the string matches pattern1
         if (std::regex_match(str, match, pattern1)) {
             std::string charString = match[1].str();
-            int integer = std::stoi(match[2].str());
+            int integer;
+            if (!parseInteger(match[2].str(), integer)) return notFound;
             return std::make_tuple(true, charString, "", "", integer);
         } 
         // Check if the string matches pattern2
@@ -147,7 +166,11 @@ std::tuple<bool, std::string, std::string, std::string, double> surfArgHasMaskFi
             std::string charString = match[1].str();
             std::string vertOrFace = match[2].str();
             std::string intOrFloat = match[3].str();
-            double number = (intOrFloat == "INT") ? std::stoi(match[4].str()) : std::stod(match[4].str());
+            std::transform(vertOrFace.begin(), vertOrFace.end(), vertOrFace.begin(), ::toupper);
+            std::transform(intOrFloat.begin(), intOrFloat.end(), intOrFloat.begin(), ::tolower); // Pathway expects "int", "float" or "ascii"
+            double number = isNumber(match[4].str());
+            if (isnan(number) || ((intOrFloat == "int") && (std::fabs(number) > INT_MAX))) return notFound;
+            if (intOrFloat == "int") number = std::trunc(number);
             return std::make_tuple(true, charString, vertOrFace, intOrFloat, number);
         } 
         
@@ -187,10 +210,10 @@ std::tuple<PathwayRule,bool> parseSphere(std::vector<std::string> inp, std::size
         rule.center[2]     = std::get<1>(sph)[2];
         rule.radius        = std::get<2>(sph);
         
-        if ( isnan(rule.center[0]) || isnan(rule.center[1]) || isnan(rule.center[2]) ) {
-            NIBR::disp(MSG_ERROR,"Sphere coordinates cannot be NAN.");
-        } else if (rule.radius<0) {
+        if (rule.radius<0) {
             NIBR::disp(MSG_ERROR,"Sphere radius cannot be negative.");
+        } else if (argCount(inp,i) > 1) {
+            NIBR::disp(MSG_ERROR,"Unexpected argument after the sphere definition: %s", inp[i+1].c_str());
         } else {
             isValid = true;
             i++;
@@ -262,9 +285,19 @@ std::tuple<PathwayRule,bool> parseImage(std::vector<std::string> inp, std::size_
                 NIBR::disp(MSG_ERROR,"Unknown image definition: %s. The supported options are \"label\" or \"pvf\".", inp[i+1].c_str());
             }
 
-            rule.useLabel = true;
-            rule.label    = std::stoi(inp[i+2]);
+            int label     = 0;
+            if (isValid && !parseInteger(inp[i+2], label)) {
+                NIBR::disp(MSG_ERROR,"Invalid image label or volume index: %s. It must be an integer.", inp[i+2].c_str());
+                isValid   = false;
+            }
 
+            rule.useLabel = true;
+            rule.label    = label;
+
+        }
+
+        if (k>3) {
+            NIBR::disp(MSG_ERROR,"Unexpected argument after the image definition: %s", inp[i+3].c_str());
         }
 
         if (isValid) {
@@ -290,7 +323,25 @@ std::tuple<PathwayRule,bool> parseImage(std::vector<std::string> inp, std::size_
 // <rule> surf.vtk 0.5 2D 1.2,2.4,33,2,4
 
 // <rule> surf.vtk maskField,4
-// <rule> surf.vtk maskFile,VERT,INT,4
+// <rule> surf.vtk maskFile,VERT,int,4
+
+static void reportInvalidSurfaceArgs(const std::vector<std::string>& inp, std::size_t i, int k)
+{
+    for (std::size_t n = i+1; n < i+k; n++) {
+
+        const std::vector<std::string> arg = {inp[n]};
+
+        bool isKnown = (inp[n] == "2D") || (inp[n] == "3D") || surfArgHasFlipNormals(arg,0)
+                        || std::get<0>(surfArgHasDiscRes(arg,0)) || std::get<0>(surfArgHasSphere(arg,0)) || std::get<0>(surfArgHasMaskField(arg,0));
+
+        if (!isKnown) {
+            NIBR::disp(MSG_ERROR,"Invalid surface argument: %s. Expected 2D, 3D, flipNormals, a discretization resolution, a disc (x,y,z,r), or a mask (field,label or file,VERT|FACE,int|float|ascii,label).", inp[n].c_str());
+            return;
+        }
+    }
+
+    NIBR::disp(MSG_ERROR,"Repeated or conflicting surface arguments for %s", inp[i].c_str());
+}
 
 std::tuple<PathwayRule,bool> parseSurface(std::vector<std::string> inp, std::size_t& i) 
 {
@@ -332,11 +383,11 @@ std::tuple<PathwayRule,bool> parseSurface(std::vector<std::string> inp, std::siz
         float resVal;
         std::tie(hasDiscRes,resVal)   = surfArgHasDiscRes(inp,i);
         if (hasDiscRes) {
-            if (!isnan(resVal)) {
+            if (resVal > 0) {
                 rule.surfaceDiscretizationRes = resVal;
                 foundArg++;
             } else {
-                NIBR::disp(MSG_ERROR,"Discretization resolution can't be NAN.");
+                NIBR::disp(MSG_ERROR,"Surface discretization resolution must be positive.");
                 return std::make_tuple(rule,false);
             }
         }
@@ -346,10 +397,15 @@ std::tuple<PathwayRule,bool> parseSurface(std::vector<std::string> inp, std::siz
         float x,y,z,r;
         std::tie(hasSphere,x,y,z,r)   = surfArgHasSphere(inp,i);
         if (hasSphere) {
-            rule.center[0] = x;
-            rule.center[1] = y;
-            rule.center[2] = z;
-            rule.radius    = r;
+            if (r <= 0) {
+                NIBR::disp(MSG_ERROR,"Disc radius must be positive.");
+                return std::make_tuple(rule,false);
+            }
+            rule.surfaceUseDisc       = true;
+            rule.surfaceDiscCenter[0] = x;
+            rule.surfaceDiscCenter[1] = y;
+            rule.surfaceDiscCenter[2] = z;
+            rule.surfaceDiscRadius    = r;
             foundArg++;
         }
 
@@ -386,7 +442,7 @@ std::tuple<PathwayRule,bool> parseSurface(std::vector<std::string> inp, std::siz
             i += k;
             isValid = true;
         } else {
-            NIBR::disp(MSG_ERROR,"Unknown surface arguments - found %d, parsed %d", k, foundArg);
+            reportInvalidSurfaceArgs(inp,i,k);
             return std::make_tuple(rule,false);
         }
 
@@ -394,6 +450,22 @@ std::tuple<PathwayRule,bool> parseSurface(std::vector<std::string> inp, std::siz
 
     return std::make_tuple(rule,isValid);
 
+}
+
+// Reports the inputs that are not recognized as a sphere, image or surface.
+// Problems with recognized inputs are already reported by parseSphere, parseImage and parseSurface.
+static void reportUnknownInput(const std::string& inp)
+{
+    std::string ext = getFileExtension(inp);
+
+    if ((ext == "nii.gz") || (ext == "nii") || (ext == "mgz") || (ext == "vtk") || (ext == "gii")) return;
+    if (std::get<0>(getCenterAndRadius(inp))) return;
+
+    if (inp.find(',') != std::string::npos) {
+        NIBR::disp(MSG_ERROR,"Invalid sphere: %s. Expected four numbers as x,y,z,r.", inp.c_str());
+    } else {
+        NIBR::disp(MSG_ERROR,"Unknown region: %s. Expected a sphere (x,y,z,r), an image (.nii, .nii.gz, .mgz) or a surface (.vtk, .gii).", inp.c_str());
+    }
 }
 
 // Handles following cases, otherwise returns empty.
@@ -433,12 +505,17 @@ std::vector<PathwayRule> NIBR::parsePathwayInput(std::vector<std::string> inp) {
 
         if (!isRule(inp,i)) {
             disp(MSG_ERROR,"Unknown pathway rule type: %s", inp[i].c_str());
-            return out;
+            return std::vector<PathwayRule>(); // Otherwise, the remaining rules would be silently ignored
         }
 
         disp(MSG_DETAIL,"Parsing pathway rule type: %s", inp[i].c_str());
 
         auto tableVals  = table.find(inp[i++]);
+
+        if ((i >= inp.size()) || isRule(inp,i)) {
+            disp(MSG_ERROR,"Pathway rule is missing its input: %s", inp[i-1].c_str());
+            return std::vector<PathwayRule>();
+        }
 
         bool isValid;
 
@@ -459,6 +536,9 @@ std::vector<PathwayRule> NIBR::parsePathwayInput(std::vector<std::string> inp) {
 
         std::tie(rule, isValid)  = parseSurface(inp,i);
         if (isValid) {setRule();  continue;}
+
+        reportUnknownInput(inp[i]);
+        return std::vector<PathwayRule>();
 
     }
 
@@ -506,8 +586,9 @@ PathwayRule NIBR::parseSeedInput (std::vector<std::string> inp) {
 
     std::tie(rule, isValid)  = parseSurface(inp,i);
     if (isValid) {setRule();  return rule;} 
-    
-    return rule;
+
+    reportUnknownInput(inp[i]);
+    return PathwayRule(); // rule can be partially filled
 
 }
 

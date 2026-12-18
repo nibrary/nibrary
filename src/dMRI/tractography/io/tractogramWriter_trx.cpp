@@ -65,6 +65,49 @@ bool TRXWriter::writeBatch(const StreamlineBatch& batch)
     return true;
 }
 
+// trx-cpp can't write files without streamlines, so the archive is prepared here.
+// It has a header, a positions file without any data, and an offsets file with a single zero.
+bool TRXWriter::writeEmptyFile()
+{
+    auto header = trx::_json_set(stream_.header, "NB_VERTICES",    0);
+    header      = trx::_json_set(header,         "NB_STREAMLINES", 0);
+
+    const std::string headerText    = header.dump();
+    const std::string positionsName = "positions.3." + dtype_;
+    const uint64_t    offset        = 0;
+
+    int    err     = 0;
+    zip_t* archive = zip_open(filename_.c_str(), ZIP_CREATE | ZIP_TRUNCATE, &err);
+    if (archive == nullptr) {
+        disp(MSG_ERROR, "TRXWriter: Failed to open %s for writing.", filename_.c_str());
+        return false;
+    }
+
+    auto addFile = [&](const std::string& name, const void* data, size_t size)->bool {
+        zip_source_t* source = zip_source_buffer(archive, data, size, 0);
+        if (source == nullptr) return false;
+        const zip_int64_t index = zip_file_add(archive, name.c_str(), source, ZIP_FL_ENC_UTF_8);
+        if (index < 0) {
+            zip_source_free(source);
+            return false;
+        }
+        return zip_set_file_compression(archive, index, ZIP_CM_STORE, 0) == 0;
+    };
+
+    const bool added = addFile("header.json",    headerText.data(), headerText.size()) &&
+                       addFile(positionsName,    headerText.data(), 0) &&
+                       addFile("offsets.uint64", &offset,           sizeof(offset));
+
+    // The files are written to the disk by zip_close
+    if (!added || (zip_close(archive) != 0)) {
+        disp(MSG_ERROR, "TRXWriter: Failed to write %s. %s", filename_.c_str(), zip_strerror(archive));
+        zip_discard(archive);
+        return false;
+    }
+
+    return true;
+}
+
 bool TRXWriter::close(long& finalStreamlineCount, long& finalPointCount)
 {
     if (!is_open_) {
@@ -80,7 +123,7 @@ bool TRXWriter::close(long& finalStreamlineCount, long& finalPointCount)
 
     if (finalStreamlineCount == 0) {
         disp(MSG_WARN, "TRXWriter: No streamlines to write for %s.", filename_.c_str());
-        return true;
+        return writeEmptyFile();
     }
 
     // Push DPS (STREAMLINE_OWNER) fields

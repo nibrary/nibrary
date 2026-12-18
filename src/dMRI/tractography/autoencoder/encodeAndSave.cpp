@@ -34,6 +34,13 @@ bool NIBR::encodeAndSave(std::string inp, std::string out, bool force, Streamlin
         disp(MSG_INFO,"Encoding %d streamlines...", tracObj.size());
         auto latent = model.encode<T>(tracObj, batchSize, performResampling);
 
+        if (latent.size() != tracObj.size()) {
+            disp(MSG_ERROR, "Encoding failed.");
+            ofs.close();
+            std::remove(tmp_out.c_str());
+            return false;
+        }
+
         for (const auto& vec : latent) {
             ofs.write(reinterpret_cast<const char*>(vec.data()), vec.size() * sizeof(T));
         }

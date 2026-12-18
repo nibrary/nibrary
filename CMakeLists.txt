@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.15.0)
 
 set(nibrary_VERSION_MAJOR 0)
-set(nibrary_VERSION_MINOR 5)
-set(nibrary_VERSION_PATCH 2)
+set(nibrary_VERSION_MINOR 6)
+set(nibrary_VERSION_PATCH 0)
 
 project(nibrary VERSION ${nibrary_VERSION_MAJOR}.${nibrary_VERSION_MINOR}.${nibrary_VERSION_PATCH} LANGUAGES CXX C)
 
@@ -282,8 +282,6 @@ endif()
 if(BUILDING_PROXSUITE_FROM_SOURCE)
     install(DIRECTORY ${PROXSUITE_INCLUDE_DIR}/proxsuite DESTINATION include/${nibrary})
 endif()
-
-install(CODE "file(REMOVE_RECURSE \"${NIBRARY_EXTERNAL_CMAKE_INSTALL_PREFIX}\")")
 
 add_custom_target(uninstall 
     COMMAND ${CMAKE_COMMAND} -E remove_directory "${CMAKE_INSTALL_PREFIX}/include/${nibrary}"

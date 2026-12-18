@@ -76,6 +76,9 @@ bool Trekker::pathway_addSeed(std::vector<std::string> rule) {
 bool Trekker::pathway_addRule(std::vector<std::string> rule) {
     
     auto rules = parsePathwayInput(rule); 
+
+    if (rules.empty() && !rule.empty())
+        return false;
     
     for (auto r : rules) { 
         if(!TRACKER::pw.add(r)) 
@@ -702,12 +705,13 @@ void Trekker::probeQuality(std::string paramStr) {
 void Trekker::reset() { TRACKER::reset();}
 
 // Runner
-void Trekker::run(void* writer) {
+bool Trekker::run(void* writer) {
 
     // Verify seed count and run time limit requirement
-    if ( ((TRACKER::seed.sCount == INT64_MAX) || (TRACKER::seed.sCount <= 0)) && ((TRACKER::runTimeLimit == INT32_MAX) || (TRACKER::runTimeLimit <= 0)) ) {
+    // When a density is used, the seed count is only known after the seed is updated below
+    if ( !TRACKER::seed.sHasDensity && ((TRACKER::seed.sCount == INT64_MAX) || (TRACKER::seed.sCount <= 0)) && ((TRACKER::runTimeLimit == INT32_MAX) || (TRACKER::runTimeLimit <= 0)) ) {
         disp(MSG_ERROR, "Both seed count and run time limit can't be infinite");
-        return;
+        return false;
     }
 
     // Reset tracker. This restarts the timer, seed counter and logger, allowing the run() to be called again
@@ -721,7 +725,7 @@ void Trekker::run(void* writer) {
     disp(MSG_DETAIL, "Updating seed");
     if (!TRACKER::seed.update()) {
         disp(MSG_ERROR, "Initialiation of seed failed");
-        return;
+        return false;
     }
     TRACKER::seed.print();    
 
@@ -729,14 +733,14 @@ void Trekker::run(void* writer) {
     disp(MSG_DETAIL, "Updating pathway rules");
     if (!TRACKER::pw.verify()) {
         disp(MSG_ERROR, "Verification of pathway rules failed");
-        return;
+        return false;
     }
 
     // Check algorithm
     disp(MSG_DETAIL, "Updating PTT");
     if (!TRACKER::params_ptt.update()) {
         disp(MSG_ERROR, "Initialiation of PTT failed");
-        return;
+        return false;
     }
 
     TRACKER::params_ptt.print();
@@ -847,5 +851,7 @@ void Trekker::run(void* writer) {
     }
 
     coreThread.join();
+
+    return true;
     
 }

@@ -40,6 +40,8 @@ namespace NIBR
         void setGroups(std::map<std::string, std::vector<uint32_t>> groups) { groups_ = std::move(groups); }
 
     private:
+        bool writeEmptyFile();
+
         std::string                                      filename_;
         std::string                                      dtype_            = "float16";
         trx::TrxStream                                   stream_;

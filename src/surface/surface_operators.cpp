@@ -1314,7 +1314,8 @@ Surface NIBR::surfacePlaneIntersection(const Surface& surf, const float planePoi
 void NIBR::surfaceFieldThreshold(Surface *surf, SurfaceField* field, float loVal, float hiVal) {
 
     if (field->fdata != NULL) {
-        for (int n=0; n<surf->nv; n++) {
+        const int N = (field->owner == FACE) ? surf->nf : surf->nv;
+        for (int n=0; n<N; n++) {
             if ( (field->fdata[n][0] >= loVal) && (field->fdata[n][0] <= hiVal) )
                 field->fdata[n][0] = 1;
             else 
@@ -1327,7 +1328,8 @@ void NIBR::surfaceFieldThreshold(Surface *surf, SurfaceField* field, float loVal
 void NIBR::surfaceFieldThreshold(Surface *surf, SurfaceField* field, int loVal, int hiVal) {
 
     if (field->idata != NULL) {
-        for (int n=0; n<surf->nv; n++) {
+        const int N = (field->owner == FACE) ? surf->nf : surf->nv;
+        for (int n=0; n<N; n++) {
             if ( (field->idata[n][0] >= loVal) && (field->idata[n][0] <= hiVal) )
                 field->idata[n][0] = 1;
             else 
@@ -1358,11 +1360,14 @@ SurfaceField NIBR::makeDiscMask(Surface* surf, float x, float y, float z, float 
     auto V = surf->vertices;
     auto F = surf->faces;
 
-    int centralVert = -1;
+    // Start from the vertex that is closest to the center, if it is within the disc
+    int   centralVert = -1;
+    float minSqDist   = r*r;
     for (int v=0; v<surf->nv; v++) {
-        if (abs(V[v][0]-x) + abs(V[v][1]-y) + abs(V[v][2]-z) < EPS3) {
+        float sqDist = (V[v][0]-x)*(V[v][0]-x) + (V[v][1]-y)*(V[v][1]-y) + (V[v][2]-z)*(V[v][2]-z);
+        if ( (sqDist < minSqDist) || ((centralVert == -1) && (sqDist <= minSqDist)) ) {
             centralVert = v;
-            break;
+            minSqDist   = sqDist;
         }
     }
 
@@ -1403,10 +1408,10 @@ SurfaceField NIBR::makeDiscMask(Surface* surf, float x, float y, float z, float 
         }
     }
 
-    surf->getNeighboringVertices();
-    for (auto faceList : pivot_set) {
-        for (auto f : surf->neighboringVertices[faceList]) {
-            out.idata[f][0] = 1;
+    // pivot_set has the faces that are completely inside the disc
+    for (auto f : pivot_set) {
+        for (int i=0; i<3; i++) {
+            out.idata[F[f][i]][0] = 1;
         }
     }
 

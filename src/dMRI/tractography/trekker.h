@@ -13,7 +13,7 @@ public:
     Trekker(std::string    a);
     ~Trekker();
 
-    void        run(void* writer = NULL);   // Runs the tracker and populates TRACKER::tractogram
+    bool        run(void* writer = NULL);   // Runs the tracker and populates TRACKER::tractogram. Returns false if tracking can't be started
     void        reset();                    // Clears TRACKER::tractogram. run() will generate a new TRACKER::tractogram with the same settings.
 
     // General options

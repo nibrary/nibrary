@@ -111,6 +111,7 @@ bool TractogramWriter::open()
     is_open_ = pImpl_->open();
     if (!is_open_) {
         disp(MSG_ERROR, "Failed to open file: %s", filename_.c_str());
+        return false;   // Don't start the writer thread, since nothing joins it when the file is not open
     }
 
     // Reset state and start the background writer thread
@@ -241,7 +242,7 @@ bool TractogramWriter::writeBatch(StreamlineBatch&& batch)
 
 bool TractogramWriter::close()
 {
-    if (!is_open_ && is_closed_) return true;
+    if (!is_open_) return is_closed_;
 
     std::unique_lock<std::mutex> lock(asyncMutex_);
 

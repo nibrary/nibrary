@@ -104,6 +104,7 @@ public:
 	// Derived parameters
 	FOD_Image*           	 	img_FOD{NULL};
 	Image<float>*      	 	    img_peaks{NULL};
+	Image<float>*      	 	    img_bias{NULL};
 	Image<bool>*      	 	    img_peaks_mask{NULL};
 	Image<bool>*    	 	    img_param_mask{NULL};
 

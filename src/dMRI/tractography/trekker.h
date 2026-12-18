@@ -102,6 +102,10 @@ public:
     // Parameter mask image
     void        paramImgMask(std::string param_mask_fname);
 
+    // Superpeaks
+    void        superpeaks(std::string peaks_fname);
+    void        superbias(std::string bias_fname);
+
     // Output options
     void        saveSeedIndex (bool q);
     

@@ -701,6 +701,30 @@ void Trekker::probeQuality(std::string paramStr) {
 
 }
 
+void Trekker::superpeaks(std::string peaks_fname) {
+    switch (TRACKER::algorithm) {
+        case PTT:
+            TRACKER::params_ptt.img_peaks_path = peaks_fname;
+            TRACKER::params_ptt.needsUpdate();
+            break;
+
+        default:
+            break;
+    }
+}
+
+void Trekker::superbias(std::string bias_fname) {
+    switch (TRACKER::algorithm) {
+        case PTT:
+            TRACKER::params_ptt.img_bias_path = bias_fname;
+            TRACKER::params_ptt.needsUpdate();
+            break;
+
+        default:
+            break;
+    }
+}
+
 // Reset
 void Trekker::reset() { TRACKER::reset();}
 

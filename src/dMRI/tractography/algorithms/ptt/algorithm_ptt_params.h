@@ -97,9 +97,9 @@ public:
 	// Parameter mask
 	std::string           	    img_param_mask_path{""};
 
-		// Superpeak options
+	// Superpeak options
 	std::string           	    img_peaks_path{""};
-
+	std::string           	    img_bias_path{""};
 
 	// Derived parameters
 	FOD_Image*           	 	img_FOD{NULL};

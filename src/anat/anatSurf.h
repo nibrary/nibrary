@@ -30,5 +30,14 @@ Surface fsReconall2BrainSurf(std::string brainMaskFile, float meanFaceArea, floa
 Surface fslFirst2SubcortexSurf(std::string fslFirstFolder, float meanFaceArea, bool excludeBrainStem);
 Surface fslFirst2BrainstemSurf(std::string fslFirstFolder, float meanFaceArea);
 
+void wmSurf2wmLabel(
+        Image<int8_t>& wmLabel, 
+        Surface* wmSurf, 
+        SurfaceField* wmSurfLabels,
+        float sulcalDepth,                  // determines WM_SULCAL_FUNDUS, e.g., 5 mm
+        float wallDepth,                    // determines WM_SULCAL_WALL and WM_GYRAL_CROWN, e.g., 1 mm
+        float minThicknessOfSuperficialWM,  // superficialWM will be at least this thick, e.g., 1 mm
+        float maxThicknessOfSuperficialWM); // superficialWM will be at most this thick, e.g., 5 mm
+
 }
 

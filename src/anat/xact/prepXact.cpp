@@ -24,14 +24,35 @@ std::vector<Surface> NIBR::prepXact(
 
     XactPrepOption optMap[] = {XACT_PREP_OPT_COMBINED, XACT_PREP_OPT_L_WM, XACT_PREP_OPT_R_WM, XACT_PREP_OPT_L_GM, XACT_PREP_OPT_R_GM, XACT_PREP_OPT_L_SUB, XACT_PREP_OPT_R_SUB, XACT_PREP_OPT_CSF, XACT_PREP_OPT_CER_WM, XACT_PREP_OPT_CER_GM, XACT_PREP_OPT_BS, XACT_PREP_OPT_I_BS, XACT_PREP_OPT_ABN, XACT_PREP_OPT_BG};
     
-    // Read aseg file
-    if (!existsFile(fsPath + "/mri/aparc+aseg.mgz")) {
-        disp(MSG_ERROR, "%s was not found", (fsPath + "/mri/aparc+aseg.mgz").c_str());
-        return out;
+    // Check all the required files first, so nothing is computed if any of them is missing
+    const bool needsCortex = opt & (XACT_PREP_OPT_COMBINED | XACT_PREP_OPT_L_WM | XACT_PREP_OPT_R_WM | XACT_PREP_OPT_L_GM | XACT_PREP_OPT_R_GM | XACT_PREP_OPT_BS | XACT_PREP_OPT_I_BS | XACT_PREP_OPT_BG);
+
+    std::vector<std::string> requiredFiles = {"/mri/aparc+aseg.mgz"};
+    if (needsCortex) {
+        requiredFiles.insert(requiredFiles.end(), {"/mri/orig.mgz",
+                                                   "/surf/lh.white", "/surf/rh.white",
+                                                   "/surf/lh.pial",  "/surf/rh.pial",
+                                                   "/label/lh.aparc.annot", "/label/rh.aparc.annot"});
     }
 
+    bool foundAll = true;
+    for (const auto& f : requiredFiles) {
+        if (!existsFile(fsPath + f)) {
+            disp(MSG_ERROR, "%s was not found", (fsPath + f).c_str());
+            foundAll = false;
+        }
+    }
+    if (!foundAll) return out;
+
+    // All surfaces are returned empty on failure
+    auto fail = [&](const std::string& msg)->std::vector<Surface> {
+        disp(MSG_ERROR, "%s", msg.c_str());
+        return std::vector<Surface>(out.size(),Surface());
+    };
+
+    // Read aseg file
     Image<int> asegImg(fsPath + "/mri/aparc+aseg.mgz");
-    asegImg.read();
+    if (!asegImg.read()) return fail("Failed to read " + fsPath + "/mri/aparc+aseg.mgz");
 
     // Convenience function to finalize surfaces and verify their closedness
     auto finalize = [&](int i)->bool{
@@ -67,8 +88,9 @@ std::vector<Surface> NIBR::prepXact(
         
     // XactLabel::L_WM, XactLabel::R_WM, XactLabel::L_GM, XactLabel::R_GM
     std::vector<Surface> cortex;
-    if (opt & (XACT_PREP_OPT_COMBINED | XACT_PREP_OPT_L_WM | XACT_PREP_OPT_R_WM | XACT_PREP_OPT_L_GM | XACT_PREP_OPT_R_GM | XACT_PREP_OPT_BS | XACT_PREP_OPT_I_BS | XACT_PREP_OPT_BG)) {
+    if (needsCortex) {
         cortex = fsReconall2CorticalSurf(fsPath); // {closed_wm_surf,closed_pial_surf}, field[0] is side, field[1] is FS label
+        if ((cortex.size() < 2) || (cortex[0].nv == 0) || (cortex[1].nv == 0)) return fail("Failed to prepare the cortical surfaces");
     }
 
     if (opt & (XACT_PREP_OPT_COMBINED | XACT_PREP_OPT_L_WM)) {
@@ -111,6 +133,7 @@ std::vector<Surface> NIBR::prepXact(
     Surface sub;
     if (opt & (XACT_PREP_OPT_COMBINED | XACT_PREP_OPT_L_SUB | XACT_PREP_OPT_R_SUB)) {
         sub = (fslFirstFolder=="") ? fsAseg2SubcortexSurf(asegImg, meanFaceArea, true) : fslFirst2SubcortexSurf(fslFirstFolder, meanFaceArea, true);
+        if ((sub.nv == 0) || sub.fields.empty()) return fail("Failed to prepare the subcortical surfaces");
     }
 
     if (opt & (XACT_PREP_OPT_COMBINED | XACT_PREP_OPT_L_SUB)) {
@@ -154,6 +177,7 @@ std::vector<Surface> NIBR::prepXact(
 
         // We first get the complete brainstem segmentation, we will split the lower part and label it as XactLabel::I_BS
         out[XactLabel::BS] = (fslFirstFolder=="") ? fsAseg2Surf(asegImg, FS_BRAINSTEM, 0) : fslFirst2BrainstemSurf(fslFirstFolder, 0);
+        if (out[XactLabel::BS].nv == 0) return fail("Failed to prepare the brain stem surface");
 
         out[XactLabel::BS] = surfGrow(out[XactLabel::BS],1,enlargeBrainStem);
         

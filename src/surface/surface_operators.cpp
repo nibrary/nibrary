@@ -7,6 +7,7 @@
 #include "base/vectorOperations.h"
 #include "math/core.h"
 #include "math/triangle.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
@@ -1339,6 +1340,17 @@ void NIBR::surfaceFieldThreshold(Surface *surf, SurfaceField* field, int loVal, 
 
 }
 
+void NIBR::surfaceFieldMatchLabels(Surface *surf, SurfaceField* field, const std::vector<int>& labels) {
+
+    if (field->idata != NULL) {
+        const int N = (field->owner == FACE) ? surf->nf : surf->nv;
+        for (int n=0; n<N; n++) {
+            field->idata[n][0] = (std::find(labels.begin(), labels.end(), field->idata[n][0]) != labels.end()) ? 1 : 0;
+        }
+    }
+
+}
+
 
 SurfaceField NIBR::makeDiscMask(Surface* surf, float x, float y, float z, float r) {
 
@@ -1432,6 +1444,13 @@ void NIBR::selectVertices(Surface* outSurf, Surface* surf, SurfaceField* mask, i
     selectVertices(outSurf, surf, &sel);
     surf->clearField(sel);
     return;
+}
+
+void NIBR::selectVerticesByLabels(Surface* outSurf, Surface* surf, SurfaceField* mask, const std::vector<int>& labels) {
+    SurfaceField sel = surf->copyField(*mask);
+    surfaceFieldMatchLabels(surf, &sel, labels);
+    selectVertices(outSurf, surf, &sel);
+    surf->clearField(sel);
 }
 
 // Modifies the input mask field

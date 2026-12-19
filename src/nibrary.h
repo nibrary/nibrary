@@ -27,6 +27,8 @@
 #include "dMRI/tractography/connectivity/tractogramConn_imageIndexer.h"
 #include "dMRI/tractography/connectivity/tractogramConn_surfaceIndexer.h"
 
+#include "dMRI/tractography/derivative/tractogramDerivatives.h"
+
 #include "dMRI/tractography/io/tractogramField.h"
 #include "dMRI/tractography/io/tractogramReader.h"
 #include "dMRI/tractography/io/tractogramWriter.h"

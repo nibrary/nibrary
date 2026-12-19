@@ -91,13 +91,30 @@ void PTF::print() {
 
 float PTF::calcLocalDataSupport(float* _p, float* _dir) {
 
-    if ((TRACKER::params_ptt.usePeaks) && ((*TRACKER::params_ptt.img_peaks_mask)(_p)>0)){
+    float fodSupport = TRACKER::params_ptt.img_FOD->getFODamp(_p,_dir);
+
+    if ((TRACKER::params_ptt.img_peaks != NULL) && ((*TRACKER::params_ptt.img_peaks_mask)(_p)>0)) {
+
+        float bias = (*TRACKER::params_ptt.img_bias)(_p);
+
         float peak[3];
         (*TRACKER::params_ptt.img_peaks)(_p,peak);
-        return std::fabs(dot(peak,_dir));
-    }
 
-    return TRACKER::params_ptt.img_FOD->getFODamp(_p,_dir);
+        // Only the direction of the peak is used, since its length depends on the thickness of the superficial white matter
+        // Peaks with practically no length do not have a meaningful direction
+        float peakSupport = 0.0f;
+        if (norm(peak) > EPS6) {
+            normalize(peak);
+            peakSupport = std::fabs(dot(peak,_dir));
+        }
+
+        peakSupport = 10.0 * tracker->minDataSupport * std::pow(peakSupport,32);
+
+        return bias * peakSupport + (1.0f - bias) * fodSupport;
+
+    } else {
+        return fodSupport;
+    }
 
 }
 

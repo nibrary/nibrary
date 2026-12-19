@@ -1,5 +1,7 @@
 #include "shapes.h"
 
+using namespace NIBR;
+
 // Helper function to append colors for a given vertex count
 static void appendColors(std::vector<std::vector<float>>& colors, const float color[3], int vertexCount) {
     colors[0].reserve(colors[0].size() + vertexCount);

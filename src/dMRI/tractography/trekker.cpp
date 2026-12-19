@@ -353,18 +353,6 @@ void Trekker::minDataSupport(std::string paramStr) {
 
 }
 
-void Trekker::superpeaks(std::string peaks_fname) {
-    switch (TRACKER::algorithm) {
-        case PTT:
-            TRACKER::params_ptt.img_peaks_path = peaks_fname;
-            TRACKER::params_ptt.needsUpdate();
-            break;
-
-        default:
-            break;
-    }
-}
-
 
 void Trekker::dataSupportExponent(double dataSupportExponent) {
     switch (TRACKER::algorithm) {
@@ -408,10 +396,10 @@ void Trekker::ignoreWeakLinks(double weakLinkThresh) {
     }
 }
 
-void Trekker::paramImgMask(std::string param_mask_fname) {
+void Trekker::superpeaksMask(std::string mask_fname) {
     switch (TRACKER::algorithm) {
         case PTT:
-            TRACKER::params_ptt.img_param_mask_path = param_mask_fname;
+            TRACKER::params_ptt.img_peaks_mask_path = mask_fname;
             TRACKER::params_ptt.needsUpdate();
             break;
 

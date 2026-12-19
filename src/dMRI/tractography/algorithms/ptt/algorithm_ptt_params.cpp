@@ -45,30 +45,29 @@ bool Params_PTT::update() {
 		
 	}
 
-	if ( (img_param_mask==NULL) || ((img_param_mask!=NULL) && (img_param_mask->filePath != img_param_mask_path)) ) {
+	if ( (img_peaks_mask==NULL) || ((img_peaks_mask!=NULL) && (img_peaks_mask->filePath != img_peaks_mask_path)) ) {
 		
-		delete_img(img_param_mask);
+		delete_img(img_peaks_mask);
 
-		if (img_param_mask_path != "") {
+		if (img_peaks_mask_path != "") {
 			
-			disp(MSG_INFO, "Reading parameter mask image");
-			img_param_mask = new Image<bool>(img_param_mask_path);
+			disp(MSG_INFO, "Reading superpeaks mask image");
+			img_peaks_mask = new Image<bool>(img_peaks_mask_path);
 
-			if(!img_param_mask->read()) {
-				disp(MSG_ERROR, "Can't read parameter mask image");
+			if(!img_peaks_mask->read()) {
+				disp(MSG_ERROR, "Can't read superpeaks mask image");
 				return false;		
 			}
 
-			if (img_param_mask->numberOfDimensions != 3) {
-				disp(MSG_ERROR, "Parameter mask has to be a 3D image");
+			if (img_peaks_mask->numberOfDimensions != 3) {
+				disp(MSG_ERROR, "Superpeaks mask has to be a 3D image");
 				return false;		
 			}
 
-			img_param_mask->setInterpolationMethod(NEAREST);
+			img_peaks_mask->setInterpolationMethod(NEAREST);
 		}
 
 	}
-
 
 	if ( (img_bias==NULL) || ((img_bias!=NULL) && (img_bias->filePath != img_bias_path)) ) {		
 
@@ -100,8 +99,8 @@ bool Params_PTT::update() {
 
 		if (img_peaks_path != "") {
 
-			if (img_param_mask == NULL) {
-				disp(MSG_ERROR, "Tracking with superpeaks requires parameter mask image");
+			if (img_peaks_mask == NULL) {
+				disp(MSG_ERROR, "Tracking with superpeaks requires a superpeaks mask image");
 				return false;
 			}
 
@@ -129,22 +128,22 @@ bool Params_PTT::update() {
 		
 	}
 
-	if(!update_param_img(outputStep_img,				outputStep_img_path,				"outputStep", 					toRefresh, img_param_mask)) return false;
-	if(!update_param_img(stepSize_img,					stepSize_img_path,					"stepSize", 					toRefresh, img_param_mask)) return false;
+	if(!update_param_img(outputStep_img,				outputStep_img_path,				"outputStep", 					toRefresh)) return false;
+	if(!update_param_img(stepSize_img,					stepSize_img_path,					"stepSize", 					toRefresh)) return false;
 
-	if(!update_param_img(minRadiusOfCurvature_img,		minRadiusOfCurvature_img_path,		"minRadiusOfCurvature", 		toRefresh, img_param_mask)) return false;	
-	if(!update_param_img(minDataSupport_img,			minDataSupport_img_path,			"minDataSupport", 				toRefresh, img_param_mask)) return false;
-	if(!update_param_img(dataSupportExponent_img,		dataSupportExponent_img_path,		"dataSupportExponent", 			toRefresh, img_param_mask)) return false;
+	if(!update_param_img(minRadiusOfCurvature_img,		minRadiusOfCurvature_img_path,		"minRadiusOfCurvature", 		toRefresh)) return false;
+	if(!update_param_img(minDataSupport_img,			minDataSupport_img_path,			"minDataSupport", 				toRefresh)) return false;
+	if(!update_param_img(dataSupportExponent_img,		dataSupportExponent_img_path,		"dataSupportExponent", 			toRefresh)) return false;
 
-	if(!update_param_img(maxEstInterval_img,			maxEstInterval_img_path,			"maxEstInterval", 				toRefresh, img_param_mask)) return false;
-	if(!update_param_img(initMaxEstTrials_img,			initMaxEstTrials_img_path,			"initMaxEstTrials", 			toRefresh, img_param_mask)) return false;
-	if(!update_param_img(propMaxEstTrials_img,			propMaxEstTrials_img_path,			"propMaxEstTrials", 			toRefresh, img_param_mask)) return false;
-	if(!update_param_img(triesPerRejectionSampling_img,	triesPerRejectionSampling_img_path,	"triesPerRejectionSampling", 	toRefresh, img_param_mask)) return false;
+	if(!update_param_img(maxEstInterval_img,			maxEstInterval_img_path,			"maxEstInterval", 				toRefresh)) return false;
+	if(!update_param_img(initMaxEstTrials_img,			initMaxEstTrials_img_path,			"initMaxEstTrials", 			toRefresh)) return false;
+	if(!update_param_img(propMaxEstTrials_img,			propMaxEstTrials_img_path,			"propMaxEstTrials", 			toRefresh)) return false;
+	if(!update_param_img(triesPerRejectionSampling_img,	triesPerRejectionSampling_img_path,	"triesPerRejectionSampling", 	toRefresh)) return false;
 
-	if(!update_param_img(probeLength_img,				probeLength_img_path,				"probeLength", 					toRefresh, img_param_mask)) return false;
-	if(!update_param_img(probeQuality_img,				probeQuality_img_path,				"probeQuality", 				toRefresh, img_param_mask)) return false;
-	if(!update_param_img(probeCount_img,				probeCount_img_path,				"probeCount", 					toRefresh, img_param_mask)) return false;
-	if(!update_param_img(probeRadius_img,				probeRadius_img_path,				"probeRadius", 					toRefresh, img_param_mask)) return false;
+	if(!update_param_img(probeLength_img,				probeLength_img_path,				"probeLength", 					toRefresh)) return false;
+	if(!update_param_img(probeQuality_img,				probeQuality_img_path,				"probeQuality", 				toRefresh)) return false;
+	if(!update_param_img(probeCount_img,				probeCount_img_path,				"probeCount", 					toRefresh)) return false;
+	if(!update_param_img(probeRadius_img,				probeRadius_img_path,				"probeRadius", 					toRefresh)) return false;
 
 	setDefaults();
 
@@ -198,6 +197,26 @@ void Params_PTT::clear() {
     probeLength_global       	= NAN;
 	probeQuality_global       	= NAN;	
 
+	// Parameter images
+	img_peaks_mask_path                = "";
+	outputStep_img_path                = "";
+	stepSize_img_path                  = "";
+	minRadiusOfCurvature_img_path      = "";
+	minDataSupport_img_path            = "";
+	dataSupportExponent_img_path       = "";
+	maxEstInterval_img_path            = "";
+	initMaxEstTrials_img_path          = "";
+	propMaxEstTrials_img_path          = "";
+	triesPerRejectionSampling_img_path = "";
+	probeCount_img_path                = "";
+	probeRadius_img_path               = "";
+	probeLength_img_path               = "";
+	probeQuality_img_path              = "";
+
+	// Superpeaks
+	img_peaks_path                     = "";
+	img_bias_path                      = "";
+
 	// Derived parameters
 	checkWeakLinks              = NAN;
 
@@ -210,7 +229,7 @@ void Params_PTT::clear() {
 		img_FOD = NULL;
 	}
 
-	delete_img(img_param_mask);
+	delete_img(img_peaks_mask);
 
 	delete_img(outputStep_img);
 	delete_img(stepSize_img);
@@ -233,23 +252,6 @@ void Params_PTT::clear() {
 	delete_img(img_bias);
 
 	disp(MSG_DEBUG,"PTT parameters cleared.");
-
-
-	if (img_FOD!=NULL) {
-		delete img_FOD;
-		img_FOD = NULL;
-	}
-
-	if (img_peaks!=NULL) {
-		delete img_peaks;
-		img_peaks = NULL;
-	}
-
-	if (img_peaks_mask!=NULL) {
-		delete img_peaks_mask;
-		img_peaks_mask = NULL;
-	}
-
 
 }
 
@@ -286,6 +288,9 @@ void Params_PTT::setDefaults() {
 	if (probeCount_global<1)   probeCount_global = NAN;
 	if (probeRadius_global<0)  probeRadius_global= NAN;
 
+	// When only an image is given for probeRadius, the radius is 0 where the image is NAN
+	if ((probeRadius_img != NULL) && isnan(probeRadius_global)) probeRadius_global = 0.0f;
+
 	if (isnan(probeCount_global) && isnan(probeRadius_global)) {
 		probeCount_global  = DEFAULT_PTT_PROBECOUNT;
 		probeRadius_global = DEFAULT_PTT_PROBERADIUS_IN_PIXELDIM*smallestPixDim;
@@ -299,7 +304,7 @@ void Params_PTT::setDefaults() {
 		probeRadius_global=0.0f;
 	} else {
 		if (probeRadius_global==0.0f) {
-			probeCount_global=1.0f;
+			if (probeRadius_img == NULL) probeCount_global=1.0f; // Otherwise probeCount is needed where the image is used
 		} else {
 			if (probeRadius_global>minRadiusOfCurvature_global) {
 				probeRadius_global = minRadiusOfCurvature_global;

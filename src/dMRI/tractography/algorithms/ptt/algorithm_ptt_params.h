@@ -2,6 +2,7 @@
 
 #include "base/nibr.h"
 #include "dMRI/imageTypes/fod_image.h"
+#include <limits>
 #include <set>
 
 #define DEFAULT_PTT_STEPSIZE_IN_PIXELDIM                       0.025
@@ -94,19 +95,17 @@ public:
 	std::string      	 	    probeLength_img_path{""};
 	std::string      	 	    probeQuality_img_path{""};
 
-	// Parameter mask
-	std::string           	    img_param_mask_path{""};
-
 	// Superpeak options
 	std::string           	    img_peaks_path{""};
 	std::string           	    img_bias_path{""};
 
+	// Superpeaks mask. Superpeaks are used only inside this mask.
+	std::string           	    img_peaks_mask_path{""};
+
+
 	// Derived parameters
 	FOD_Image*           	 	img_FOD{NULL};
-	Image<float>*      	 	    img_peaks{NULL};
-	Image<float>*      	 	    img_bias{NULL};
-	Image<bool>*      	 	    img_peaks_mask{NULL};
-	Image<bool>*    	 	    img_param_mask{NULL};
+	Image<bool>*    	 	    img_peaks_mask{NULL};
 
 	Image<float>*      	 	    outputStep_img{NULL};
 	Image<float>*      	 	    stepSize_img{NULL};
@@ -125,11 +124,13 @@ public:
 	Image<float>*      	 	    probeLength_img{NULL};
 	Image<float>*      	 	    probeQuality_img{NULL};
 
+	Image<float>*      	 	    img_peaks{NULL};
+	Image<float>*      	 	    img_bias{NULL};
+
 	bool                 		checkWeakLinks{false};
+
 	float                		maxCurvature_global{NAN};
 	float 				 		modMinDataSupport_global{NAN};
-
-	bool                        usePeaks{false};
 
 	int 												cdfVertCnt;
 	int 												cdfFaceCnt;
@@ -153,10 +154,6 @@ private:
 
 };
 
-}
-
-
-using namespace NIBR;
 
 template<typename T>
 void delete_img(Image<T>*& img) {
@@ -168,7 +165,7 @@ void delete_img(Image<T>*& img) {
 }
 
 template<typename T>
-bool update_param_img(Image<T>*& img, std::string img_path, std::string name, std::set<std::string>& toRefresh, Image<bool>* img_param_mask) {
+bool update_param_img(Image<T>*& img, std::string img_path, std::string name, std::set<std::string>& toRefresh) {
 
 	toRefresh.erase(name);
 
@@ -177,11 +174,6 @@ bool update_param_img(Image<T>*& img, std::string img_path, std::string name, st
 		delete_img(img);
 
 		if (img_path != "") {
-
-			if (img_param_mask == NULL) {
-				disp(MSG_ERROR, "Tracking with parameter images requires parameter mask image");
-				return false;
-			}
 
 			disp(MSG_INFO, "Reading %s image", name.c_str());
 
@@ -199,12 +191,17 @@ bool update_param_img(Image<T>*& img, std::string img_path, std::string name, st
 
 			img->setInterpolationMethod(NEAREST);
 
-			toRefresh.insert(name);
+			// Global values are used where parameter images are NAN. There is no NAN for integers, but these parameters must be positive.
+			img->setOutsideVal(std::numeric_limits<T>::has_quiet_NaN ? std::numeric_limits<T>::quiet_NaN() : T(-1));
 
 		}
 
 	}
 
+	if (img != NULL) toRefresh.insert(name);
+
 	return true;
+
+}
 
 }

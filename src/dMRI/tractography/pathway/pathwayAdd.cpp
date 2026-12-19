@@ -457,7 +457,7 @@ bool NIBR::Pathway::add(PathwayRule prule) {
             // Currently for multi-dimensional surface data only surface fields can be used
             SurfaceField* dataField = new SurfaceField;
             int m = (prule.surfaceFieldFile4FaceData!="")+(prule.surfaceFieldFile4VertData!="")+(prule.surfaceFieldName4Data!="");
-            surfData.back() = dataField;
+            if (!dataDone) surfData.back() = dataField; // Otherwise, data is shared with a previous rule
             if (m>1) {
                 disp(MSG_ERROR,"Multiple surface data sources are not allowed");
                 delete tmpSurf;
@@ -686,6 +686,12 @@ bool NIBR::Pathway::add(PathwayRule prule) {
             
 
 
+            }
+
+            // If the source is shared with a previous rule, then use that surface since it is already prepared
+            if (srcDone) {
+                delete surfSrc;
+                surfSrc = surf.back();
             }
 
             disp(MSG_DETAIL,"Cleaning data field if needed");

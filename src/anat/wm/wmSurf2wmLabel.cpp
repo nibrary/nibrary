@@ -2,6 +2,8 @@
 #include "surface/surface_operators.h"
 #include "surface/surface2imageMapper.h"
 #include "image/image_marchingCubes.h"
+#include "image/image_morphological.h"
+#include "image/image_topology.h"
 
 bool NIBR::wmSurf2wmLabel(
         NIBR::Image<int8_t>& wmLabel,
@@ -63,13 +65,9 @@ bool NIBR::wmSurf2wmLabel(
 
 
     // Compute white matter depth image
-    struct ComparePairs {
-    bool operator()(const std::pair<int64_t, float>& a, const std::pair<int64_t, float>& b) const {
-        return a.second > b.second;  // Compare based on the distance in descending order
-        }
-    };
-
-    std::vector<std::set<std::pair<int64_t, float>, ComparePairs>> edt;
+    // Each inside voxel is the center of a sphere that touches the closest point on the surface.
+    // The depth of a voxel is the radius of the biggest sphere that includes it.
+    std::vector<std::vector<std::pair<int64_t, float>>> edt; // Center index and radius of the spheres, for each thread
     edt.resize(MT::MAXNUMBEROFTHREADS());
 
     bool needsResample = false;
@@ -82,8 +80,6 @@ bool NIBR::wmSurf2wmLabel(
         wmDepth.createFromTemplate(wmLabel, true);
     }
     wmDist.createFromTemplate(wmDepth,true);
-
-    float smallestSphere = wmDepth.pixDims[0]*std::sqrt(3)+EPS4;
 
     auto getEDTpair = [&](NIBR::MT::TASK task)->void {
 
@@ -100,12 +96,7 @@ bool NIBR::wmSurf2wmLabel(
             float radius     = std::sqrt(openWmSurf.squaredDistToPoint(p));
             wmDist.data[ind] = radius;
 
-            edt[task.threadId].insert(std::make_pair(ind, radius));
-            
-            // These are already the smallest values.
-            if (radius <= smallestSphere) {
-                wmDepth.data[ind] = radius;
-            }
+            edt[task.threadId].push_back(std::make_pair(ind, radius));
             
         }
 
@@ -115,26 +106,18 @@ bool NIBR::wmSurf2wmLabel(
     
 
     // Merge threads
-    for (int t = 1; t < MT::MAXNUMBEROFTHREADS(); t++) {
-        std::set_union(
-            edt[0].begin(), edt[0].end(),
-            edt[t].begin(), edt[t].end(),
-            std::inserter(edt[0], edt[0].end()),
-            ComparePairs()
-        );
-        edt[t].clear();
+    std::vector<std::pair<int64_t, float>> vedt;
+    float maxRadius = 0;
+    for (auto& spheres : edt) {
+        for (const auto& sphere : spheres) maxRadius = std::max(maxRadius, sphere.second);
+        vedt.insert(vedt.end(), spheres.begin(), spheres.end());
+        std::vector<std::pair<int64_t, float>>().swap(spheres);
     }
-
 
     // We will save 1/8 of the biggest sphere
     std::vector<std::vector<std::vector<float>>> s;
-
-    // First process the biggest sphere
-    auto it = edt[0].begin();
-    if (!edt[0].empty()) {
-
-        float maxRadius = it->second;
-        int R           = std::ceil(maxRadius/wmDepth.pixDims[0]);    // We assume isotropic voxel size
+    {
+        int R = std::ceil(maxRadius/wmDepth.pixDims[0]);    // We assume isotropic voxel size
 
         s.resize(R+1);
         for (int i = 0; i <= R; i++) {
@@ -142,33 +125,18 @@ bool NIBR::wmSurf2wmLabel(
             for (int j = 0; j <= R; j++) {
                 s[i][j].resize(R+1);
                 for (int k = 0; k <= R; k++) {
-                    float r = std::sqrt(float(i*i + j*j + k*k))*wmDepth.pixDims[0];
-                    s[i][j][k] = r;
+                    s[i][j][k] = std::sqrt(float(i*i + j*j + k*k))*wmDepth.pixDims[0];
                 }
             }
         }
     }
 
-    std::vector<std::pair<int64_t, float>> vedt;
-    while(it!=edt[0].end()) {
-        vedt.push_back(*it);
-        it++;
-    }
-    edt[0].clear();
-
     std::mutex* ijkAvailability = new std::mutex[wmDepth.voxCnt];
-    std::mutex  modifier;
 
     auto getMaximalSpheres = [&](NIBR::MT::TASK task)->void {
 
-        int64_t idx;
-        float radius;
-
-        {
-            std::lock_guard<std::mutex> lock(modifier);
-            idx     = vedt[task.no].first;
-            radius  = vedt[task.no].second;
-        }
+        int64_t idx   = vedt[task.no].first;
+        float radius  = vedt[task.no].second;
 
         int R = std::ceil(radius/wmDepth.pixDims[0]);    // We assume isotropic voxel size
 
@@ -188,10 +156,10 @@ bool NIBR::wmSurf2wmLabel(
                         {
                             std::lock_guard<std::mutex> lock(ijkAvailability[index]);
 
-                            if (r > wmDepth.data[index]) {
+                            if (radius > wmDepth.data[index]) {
                                 wmDepth.data[index] = radius;
                             }
-                            
+
                         }
                     }
                 }
@@ -218,13 +186,6 @@ bool NIBR::wmSurf2wmLabel(
     }
 
     //------------------------------------
-
-    std::vector<int64_t> minSupWMInds;
-    for (int64_t n = 0; n < wmLabel.voxCnt; n++) {
-        if (wmDepth.data[n] <= minThicknessOfSuperficialWM) {
-            minSupWMInds.push_back(n);
-        }
-    }
 
     disp(MSG_INFO,"Assigning white matter labels");
 
@@ -313,41 +274,76 @@ bool NIBR::wmSurf2wmLabel(
         thereAreWalls = !walls.empty();   
         
     }
-    // WM_SULCAL_FUNDUS, WM_SULCAL_WALL and WM_GYRAL_CROWN are now marked, and won't change
+    // WM_SULCAL_FUNDUS, WM_SULCAL_WALL and WM_GYRAL_CROWN are now marked. They won't change, except the few voxels that close the holes of WM_DEEP below.
     // wmLabel.write("wmLabel_FUNDUS_WALL_CROWN.nii.gz");
 
-    // Next label WM_SUPERFICIAL 
+    // Next separate WM_DEEP and WM_SUPERFICIAL
 
-    // First mark all those in WM_DEEP that are less deep than maxThicknessOfSuperficialWM as WM_SUPERFICIAL
+    // These voxels must be WM_DEEP
+    NIBR::Image<bool> deep;
+    deep.createFromTemplate(wmLabel,true);
+
     for (int64_t n = 0; n < wmLabel.voxCnt; n++) {
-        if ( (wmLabel.data[n] == WM_DEEP) && (wmDepth.data[n] <= maxThicknessOfSuperficialWM) ) {
-            wmLabel.data[n] = WM_SUPERFICIAL;
+
+        if (wmLabel.data[n] != WM_DEEP) continue;
+
+        // WM_SUPERFICIAL is at least minThicknessOfSuperficialWM, and at most maxThicknessOfSuperficialWM thick
+        if ( (wmDepth.data[n] > maxThicknessOfSuperficialWM) && (wmDist.data[n] > minThicknessOfSuperficialWM) ) {
+            deep.data[n] = true;
+            continue;
+        }
+
+        // There is no cortex where the surface is open, e.g., on the medial wall. Here, a thin layer of WM_DEEP separates WM_SUPERFICIAL from outside.
+        int64_t i,j,k;
+        wmLabel.ind2sub(n,i,j,k);
+
+        for (const auto& o : N6) {
+            int64_t ni = i + o[0];
+            int64_t nj = j + o[1];
+            int64_t nk = k + o[2];
+            if (!wmLabel.isInside(ni,nj,nk) || (wmLabel.data[wmLabel.sub2ind(ni,nj,nk)] == OUTSIDE)) {
+                deep.data[n] = true;
+                break;
+            }
         }
     }
-    // wmLabel.write("wmLabel_WM_SUPERFICIAL_1.nii.gz");
 
-    // Then mark all those in WM_DEEP that are within minThicknessOfSuperficialWM
-    for (auto n : minSupWMInds) {
-        if (wmLabel.data[n] == WM_DEEP) {
-            wmLabel.data[n] = WM_SUPERFICIAL;
+    // White matter is a single piece without any tunnels or cavities. However, the voxels of the mask can have these defects,
+    // for example, where the two sides of a narrow sulcus are within the same voxel. WM_DEEP is selected from a mask without these defects.
+    NIBR::Image<bool> solidMask(wmMask);
+    if (!imgMakeSolid(solidMask,wmDist)) return false;
+    for (int64_t n = 0; n < deep.voxCnt; n++) deep.data[n] = deep.data[n] && solidMask.data[n];
+
+    // Only the largest component is WM_DEEP. Small pieces, e.g., within thick gyri, are WM_SUPERFICIAL.
+    {
+        auto  components = imgConnectedComponents(deep,CONN27);
+        auto& labels     = std::get<0>(components);
+        auto& counts     = std::get<1>(components);
+
+        int largest = std::distance(counts.begin(), std::max_element(counts.begin(),counts.end())); // counts[0] is 0
+
+        int64_t removed = 0;
+
+        for (int64_t n = 0; n < deep.voxCnt; n++) {
+            if (deep.data[n] && (labels.data[n] != largest)) {
+                deep.data[n] = false;
+                removed++;
+            }
         }
+
+        if (removed > 0) disp(MSG_INFO,"Deep WM has %d small pieces (%d voxels) that are separate. They are labelled as superficial WM.", int(counts.size()-2), int(removed));
     }
-    // wmLabel.write("wmLabel_WM_SUPERFICIAL_2.nii.gz");
 
-    // Lastly, make a thin line of WM_DEEP so all WM_SUPERFICIAL touches WM_DEEP
+    // The voxels above can have holes, for example, along the edge of the thin layer.
+    // To prevent that, we start from the mask without defects, and peel the other voxels without changing the topology.
+    // The few voxels that can't be peeled close the holes, so they become WM_DEEP.
+    if (!imgPeel(solidMask,deep,wmDist)) return false;
+
     for (int64_t n = 0; n < wmLabel.voxCnt; n++) {
-        if (wmLabel.data[n] == WM_SUPERFICIAL) {
-            
-            int64_t i,j,k,ind;
-            wmLabel.ind2sub(n,i,j,k);
-
-            ind = wmLabel.sub2ind(i-1,j,k); if (wmLabel.data[ind] == 0) {wmLabel.data[n] = WM_DEEP; continue;}
-            ind = wmLabel.sub2ind(i+1,j,k); if (wmLabel.data[ind] == 0) {wmLabel.data[n] = WM_DEEP; continue;}
-            ind = wmLabel.sub2ind(i,j-1,k); if (wmLabel.data[ind] == 0) {wmLabel.data[n] = WM_DEEP; continue;} 
-            ind = wmLabel.sub2ind(i,j+1,k); if (wmLabel.data[ind] == 0) {wmLabel.data[n] = WM_DEEP; continue;} 
-            ind = wmLabel.sub2ind(i,j,k-1); if (wmLabel.data[ind] == 0) {wmLabel.data[n] = WM_DEEP; continue;} 
-            ind = wmLabel.sub2ind(i,j,k+1); if (wmLabel.data[ind] == 0) {wmLabel.data[n] = WM_DEEP; continue;} 
-
+        if (solidMask.data[n]) {
+            wmLabel.data[n] = WM_DEEP;
+        } else if (wmLabel.data[n] == WM_DEEP) {
+            wmLabel.data[n] = WM_SUPERFICIAL;
         }
     }
 

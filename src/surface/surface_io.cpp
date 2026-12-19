@@ -1,5 +1,7 @@
 #include <fstream>
 #include <stdio.h>
+#include <cstdlib>
+#include <cstring>
 
 #include "surface.h"
 #include "base/stringOperations.h"
@@ -9,6 +11,9 @@ using namespace NIBR;
 // Header readers
 bool NIBR::Surface::readHeader(std::string _filePath)
 {
+
+    // Number of vertices and faces will change, so delete the previous mesh if there is any
+    if ((vertices!=NULL) || (faces!=NULL)) clear();
 
     filePath = _filePath;
     extension = getFileExtension(filePath);
@@ -46,7 +51,7 @@ bool NIBR::Surface::readVTKMeshHeader()
 
     const size_t strLength = 256;
     char dummy[strLength];
-    char type[strLength];
+    char type[strLength] = "";
 
     fgets(dummy, strLength, input); // version
 
@@ -62,24 +67,33 @@ bool NIBR::Surface::readVTKMeshHeader()
 
     fgets(dummy, strLength, input); // Custom one line metadata
     fgets(type, strLength, input);  // ASCII or BINARY
-    fgets(dummy, strLength, input); // Skip DATASET POLYDATA line
-    std::fscanf(input, "%*s %d %*s\n", &nv);
 
-    if (std::string(type) == "ASCII\n")
-    {
-        for (int n = 0; n < nv; n++)
-        {
-            fgets(dummy, strLength, input);
+    // Goes to the line that starts with the keyword, and reads the count after it
+    auto readCount = [&](const char* keyword)->int {
+        const size_t keywordLength = std::strlen(keyword);
+        int count;
+        while (fgets(dummy, strLength, input)) {
+            if (std::strncmp(dummy, keyword, keywordLength) == 0)
+                return ((std::sscanf(dummy + keywordLength, "%d", &count) == 1) && (count >= 0)) ? count : -1;
         }
-    }
-    else
-    {
-        std::fseek(input, sizeof(float) * nv * 3, SEEK_CUR);
-    }
+        return -1;
+    };
 
-    std::fscanf(input, "%*s %d %*s\n", &nf);
+    nv = readCount("POINTS");
+
+    if ((nv > 0) && (std::string(type) != "ASCII\n"))
+        std::fseek(input, sizeof(float) * nv * 3, SEEK_CUR);
+
+    nf = (nv < 0) ? -1 : readCount("POLYGONS");
 
     fclose(input);
+
+    if ((nv < 0) || (nf < 0)) {
+        disp(MSG_ERROR,"File doesn't have a surface mesh: %s", filePath.c_str());
+        nv = 0;
+        nf = 0;
+        return false;
+    }
 
     return true;
 }
@@ -110,7 +124,7 @@ bool NIBR::Surface::readGIIMeshHeader()
         }
 
     }
-    delete gifti;
+    gifti_free_image(gifti);
 
     if (!trianDataFound || !pointDataFound) {
         disp(MSG_ERROR,"XML file must include NIFTI_INTENT_POINTSET and NIFTI_INTENT_TRIANGLE intents.");
@@ -163,6 +177,25 @@ bool NIBR::Surface::readFreesurferMeshHeader()
 // Mesh readers
 bool NIBR::Surface::readMesh() {
 
+    // Surfaces that are not from a file should not be changed
+    if (!existsFile(filePath)) {
+        disp(MSG_ERROR,"File not found: %s", filePath.c_str());
+        return false;
+    }
+
+    // Delete the previous mesh if it is read again
+    if (vertices!=NULL) {
+        for (int n=0; n<nv; n++) delete[] vertices[n];
+        delete[] vertices;
+        vertices = NULL;
+    }
+
+    if (faces!=NULL) {
+        for (int n=0; n<nf; n++) delete[] faces[n];
+        delete[] faces;
+        faces = NULL;
+    }
+
     if (extension == "vtk") return readVTKMesh();
 
     if (extension == "gii") return readGIIMesh();
@@ -188,7 +221,7 @@ bool NIBR::Surface::readVTKMesh()
 
     const size_t strLength = 256;
     char dummy[strLength];
-    char type[strLength];
+    char type[strLength] = "";
 
     // Lambda function to skip whitespace characters to ensure correct reading
     auto skipWhitespace = [&]() {
@@ -223,6 +256,14 @@ bool NIBR::Surface::readVTKMesh()
         }
     }
     NIBR::disp(MSG_DEBUG,"Number of vertices: %d", nv);
+
+    if (feof(input)) {
+        disp(MSG_ERROR,"File doesn't have a surface mesh: %s", filePath.c_str());
+        fclose(input);
+        nv = 0;
+        nf = 0;
+        return false;
+    }
 
     vertices = new float *[nv];
     if (std::string(type) == "ASCII\n")
@@ -338,7 +379,7 @@ bool NIBR::Surface::readGIIMesh()
         }
     }
     
-    delete gifti;
+    gifti_free_image(gifti);
     return true;
 }
 
@@ -567,7 +608,7 @@ bool NIBR::Surface::writeVTK(std::string _filePath)
 bool NIBR::Surface::writeGII(std::string _filename)
 {
     // Create empty gifti
-    gifti_image *gifti = new gifti_image();
+    gifti_image *gifti = static_cast<gifti_image*>(calloc(1,sizeof(gifti_image))); // gifti_free_image uses free
     gifti_add_to_meta(&(gifti->meta),"Created by",SGNTR().c_str(),0);
 
     // Add point data array

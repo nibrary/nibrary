@@ -1,5 +1,6 @@
 #include <cstring>          // For std::strlen, std::memcpy
 #include <numeric>          // For std::accumulate
+#include <type_traits>      // For std::is_same_v
 #include <iomanip>          // For std::fixed, std::setprecision for float output
 #include "base/nibr.h"      // For disp, SGNTR
 #include "tractogramWriter_vtk_ascii.h"
@@ -115,6 +116,8 @@ bool VTKAsciiWriter::open()
     currentStreamlineCount_ = 0;
     globalPointIndexOffset_ = 0;
     streamlineLengths_.clear();
+    inputStreamlineCount_ = 0;
+    writtenIndices_.clear();
     return true;
 }
 
@@ -126,9 +129,11 @@ bool VTKAsciiWriter::writeBatch(const StreamlineBatch& batch)
     }
 
     for (const auto& streamline : batch) {
+        const size_t inputIndex = inputStreamlineCount_++;
         if (streamline.empty()) {
             continue;
         }
+        writtenIndices_.push_back(inputIndex);
         int num_points_in_streamline = static_cast<int>(streamline.size());
         streamlineLengths_.push_back(num_points_in_streamline); // Store length for field data writing
 
@@ -192,6 +197,16 @@ bool VTKAsciiWriter::close(long& finalStreamlineCount, long& finalPointCount)
             else if (field.owner == STREAMLINE_OWNER) cell_fields.push_back(&field);
         }
 
+        // Writes the values of a streamline or a point in a single line
+        auto writeRow = [&](const auto* values, int dimension) {
+            for (int d = 0; d < dimension; ++d) {
+                const char* separator = (d == dimension - 1) ? "" : " ";
+                if constexpr (std::is_same_v<decltype(values), const int*>) fprintf(mainFile_, "%d%s",   values[d], separator);
+                else                                                        fprintf(mainFile_, "%.7g%s", values[d], separator);
+            }
+            fprintf(mainFile_, "\n");
+        };
+
         if (!cell_fields.empty() && currentStreamlineCount_ > 0) {
             fprintf(mainFile_, "CELL_DATA %lu\n", (unsigned long)currentStreamlineCount_);
             for (const auto* field_ptr : cell_fields) {
@@ -199,17 +214,14 @@ bool VTKAsciiWriter::close(long& finalStreamlineCount, long& finalPointCount)
                 const char* typeStr = (field.datatype == FLOAT32_DT) ? "float" : ((field.datatype == INT32_DT) ? "int" : "unknown");
                 fprintf(mainFile_, "SCALARS %s %s %d\n", field.name.c_str(), typeStr, field.dimension);
                 fprintf(mainFile_, "LOOKUP_TABLE default\n");
-                if (field.datatype == FLOAT32_DT) {
-                    float** data_ptr = reinterpret_cast<float**>(field.data);
-                    for (size_t i = 0; i < currentStreamlineCount_; ++i) {
-                        if (data_ptr && data_ptr[i]) {
-                            for (int d = 0; d < field.dimension; ++d) {
-                                fprintf(mainFile_, "%.7g%s", data_ptr[i][d], (d == field.dimension - 1) ? "" : " ");
-                            }
-                            fprintf(mainFile_, "\n");
-                        }
-                    }
-                } else if (field.datatype == INT32_DT) { /* similar for int */ }
+
+                auto writeValues = [&](auto** data_ptr) {
+                    for (size_t i : writtenIndices_)
+                        if (data_ptr && data_ptr[i]) writeRow(data_ptr[i], field.dimension);
+                };
+
+                if (field.datatype == FLOAT32_DT)    writeValues(reinterpret_cast<float**>(field.data));
+                else if (field.datatype == INT32_DT) writeValues(reinterpret_cast<int**>(field.data));
             }
         }
 
@@ -221,23 +233,18 @@ bool VTKAsciiWriter::close(long& finalStreamlineCount, long& finalPointCount)
                 fprintf(mainFile_, "SCALARS %s %s %d\n", field.name.c_str(), typeStr, field.dimension);
                 fprintf(mainFile_, "LOOKUP_TABLE default\n");
                 
-                size_t s_idx = 0;
-                if (field.datatype == FLOAT32_DT) {
-                    float*** data_ptr = reinterpret_cast<float***>(field.data);
-                    for(int len : streamlineLengths_) {
-                         if (data_ptr && data_ptr[s_idx]) {
-                            for (int p = 0; p < len; ++p) {
-                                if (data_ptr[s_idx][p]) {
-                                    for (int d = 0; d < field.dimension; ++d) {
-                                        fprintf(mainFile_, "%.7g%s", data_ptr[s_idx][p][d], (d == field.dimension - 1) ? "" : " ");
-                                    }
-                                    fprintf(mainFile_, "\n");
-                                }
-                            }
+                auto writeValues = [&](auto*** data_ptr) {
+                    for (size_t n = 0; n < writtenIndices_.size(); ++n) {
+                        const size_t s_idx = writtenIndices_[n];
+                        if (data_ptr && data_ptr[s_idx]) {
+                            for (int p = 0; p < streamlineLengths_[n]; ++p)
+                                if (data_ptr[s_idx][p]) writeRow(data_ptr[s_idx][p], field.dimension);
                         }
-                        s_idx++;
                     }
-                } else if (field.datatype == INT32_DT) { /* similar for int */ }
+                };
+
+                if (field.datatype == FLOAT32_DT)    writeValues(reinterpret_cast<float***>(field.data));
+                else if (field.datatype == INT32_DT) writeValues(reinterpret_cast<int***>(field.data));
             }
         }
     }

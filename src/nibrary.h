@@ -69,6 +69,7 @@
 #include "image/image.h"
 #include "image/image_operators.h"
 #include "image/image_morphological.h"
+#include "image/image_topology.h"
 #include "image/image_marchingCubes.h"
 #include "image/sf_image.h"
 

@@ -732,6 +732,8 @@ void NIBR::Surface::prepIglAABBTree() {
         // disp(MSG_DEBUG,"Done prepIglAABBTree()");
         return;
     }
+
+    if (nf < 1) return; // libigl can't handle empty surfaces
     
     toEigen();
 
@@ -868,7 +870,7 @@ void NIBR::Surface::calcNormalsOfVertices() {
     
     for (int n=0; n<nv; n++) {
         
-        normalsOfVertices[n]    = new float[3];
+        normalsOfVertices[n]    = new float[3]();
         
         for (std::set<int>::iterator it=neighboringFaces[n].begin(); it!=neighboringFaces[n].end(); ++it) {
             normalsOfVertices[n][0] += normalsOfFaces[*it][0];

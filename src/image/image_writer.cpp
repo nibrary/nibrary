@@ -1,4 +1,5 @@
 #include "image.h"
+#include <cstdlib>
 #include "zlib.h"
 
 using namespace NIBR;
@@ -120,8 +121,7 @@ void* resetIndexingAndCopyData(T* inp, int64_t* imgDims, int* indexOrder) {
         for (int j=0; j<i; j++)
             s2i[i] *= imgDims[j];
 
-    // void* out = (T*) malloc(numel*sizeof(T));
-    void* out = (void*)(new T[numel]());
+    void* out = calloc(numel,sizeof(T)); // nifti_image_free uses free
 
     auto run = [&](const NIBR::MT::TASK& task) {
         int64_t sub[7];
@@ -291,7 +291,7 @@ bool NIBR::Image<T>::write_mghz(std::string filePath_) {
     writeAndSwap(ca);
     writeAndSwap(cs);
 
-    short filler[97];
+    short filler[97] = {};
     writeFunc(filler, sizeof(short), 97);    
 
     // Write the data
@@ -309,7 +309,7 @@ bool NIBR::Image<T>::write_mghz(std::string filePath_) {
         // writeFunc(buffer, sizeof(T), numel);
     }
 
-    if (resetIndexing) delete[] reinterpret_cast<T*>(buffer);
+    if (resetIndexing) free(buffer);
     
     if (isMGZ) gzclose(gzfp);
     else fclose(fp);

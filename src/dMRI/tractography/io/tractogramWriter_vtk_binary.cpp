@@ -140,6 +140,8 @@ bool VTKBinaryWriter::open()
     currentStreamlineCount_ = 0;
     globalPointIndexOffset_ = 0;
     streamlineLengths_.clear(); // Initialize streamlineLengths_
+    inputStreamlineCount_ = 0;
+    writtenIndices_.clear();
     return true;
 }
 
@@ -154,9 +156,11 @@ bool VTKBinaryWriter::writeBatch(const StreamlineBatch& batch)
     std::vector<int32_t>    batchLinesBuffer;
 
     for (const auto& streamline : batch) {
+        const size_t inputIndex = inputStreamlineCount_++;
         if (streamline.empty()) {
             continue;
         }
+        writtenIndices_.push_back(inputIndex);
         int num_points_in_streamline = static_cast<int>(streamline.size());
         streamlineLengths_.push_back(num_points_in_streamline); // Populate streamlineLengths_
         
@@ -268,7 +272,7 @@ bool VTKBinaryWriter::close(long& finalStreamlineCount, long& finalPointCount)
 
                 if (field.datatype == FLOAT32_DT) {
                     float** data_ptr = reinterpret_cast<float**>(field.data);
-                    for (size_t i = 0; i < currentStreamlineCount_; ++i) {
+                    for (size_t i : writtenIndices_) {
                         if (data_ptr && data_ptr[i]) {
                             std::vector<float> temp_data(field.dimension);
                             std::memcpy(temp_data.data(), data_ptr[i], field.dimension * sizeof(float));
@@ -278,7 +282,7 @@ bool VTKBinaryWriter::close(long& finalStreamlineCount, long& finalPointCount)
                     }
                 } else if (field.datatype == INT32_DT) { 
                     int** data_ptr = reinterpret_cast<int**>(field.data);
-                    for (size_t i = 0; i < currentStreamlineCount_; ++i) {
+                    for (size_t i : writtenIndices_) {
                         if (data_ptr && data_ptr[i]) {
                             std::vector<int32_t> temp_data(field.dimension);
                             std::memcpy(temp_data.data(), data_ptr[i], field.dimension * sizeof(int32_t));
@@ -304,8 +308,9 @@ bool VTKBinaryWriter::close(long& finalStreamlineCount, long& finalPointCount)
                 
                 if (field.datatype == FLOAT32_DT) {
                     float*** data_ptr = reinterpret_cast<float***>(field.data);
-                    size_t s_idx = 0;
+                    size_t n = 0;
                     for(int len : streamlineLengths_) { // Iterate using stored streamlineLengths_
+                        const size_t s_idx = writtenIndices_[n++];
                         if (data_ptr && data_ptr[s_idx]) {
                             for (int p = 0; p < len; ++p) {
                                 if (data_ptr[s_idx][p]) {
@@ -316,12 +321,12 @@ bool VTKBinaryWriter::close(long& finalStreamlineCount, long& finalPointCount)
                                 }
                             }
                         }
-                        s_idx++;
                     }
                 } else if (field.datatype == INT32_DT) { 
                     int*** data_ptr = reinterpret_cast<int***>(field.data);
-                    size_t s_idx = 0;
+                    size_t n = 0;
                     for(int len : streamlineLengths_) { 
+                        const size_t s_idx = writtenIndices_[n++];
                         if (data_ptr && data_ptr[s_idx]) {
                             for (int p = 0; p < len; ++p) {
                                 if (data_ptr[s_idx][p]) {
@@ -332,7 +337,6 @@ bool VTKBinaryWriter::close(long& finalStreamlineCount, long& finalPointCount)
                                 }
                             }
                         }
-                        s_idx++;
                     }
                 }
                 fwrite("\n", sizeof(char), 1, mainFile_);

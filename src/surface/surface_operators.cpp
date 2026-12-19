@@ -1509,6 +1509,8 @@ void NIBR::removeVertices(Surface* outSurf, Surface* surf, SurfaceField* mask) {
     }
    
     
+    if (outSurf != surf) outSurf->clear(); // Otherwise, the previous data is never deleted
+
     if (nv>0) {
         
         outSurf->nv         = nv;

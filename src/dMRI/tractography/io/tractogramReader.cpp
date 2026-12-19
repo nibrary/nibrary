@@ -173,8 +173,11 @@ std::map<std::string, std::vector<uint32_t>> NIBR::TractogramReader::getGroups()
     auto extract = [&](auto* trx) {
         if (!trx) return;
         for (const auto& kv : trx->groups) {
-            const auto* mat = kv.second.get();
-            if (!mat) continue;
+            const auto* mat = trx->get_group_members(kv.first); // trx-cpp doesn't load groups until they are requested
+            if (!mat) {
+                disp(MSG_WARN, "Can't read TRX group %s", kv.first.c_str());
+                continue;
+            }
             std::vector<uint32_t> indices(static_cast<size_t>(mat->_matrix.rows()));
             for (Eigen::Index i = 0; i < mat->_matrix.rows(); ++i)
                 indices[static_cast<size_t>(i)] = static_cast<uint32_t>(mat->_matrix(i, 0));
@@ -534,7 +537,17 @@ bool NIBR::TractogramReader::initReader(std::string _fileName, bool _preload, bo
             trxFields.clear();
             if (trx_float)      loadTrxFields(trx_float, *this, trxFields);
             else if (trx_double) loadTrxFields(trx_double, *this, trxFields);
-            else if (trx_half)   loadTrxFields(trx_half, *this, trxFields);
+            else if (trx_half) {
+                // trx-cpp reads the fields with the precision of the positions, and 16 bits are not enough for fields
+                try {
+                    auto trx_fields = trx::TrxFile<float>::load(fileName);
+                    loadTrxFields(trx_fields.get(), *this, trxFields);
+                    trx_fields->close();
+                } catch (const std::exception& e) {
+                    disp(MSG_ERROR, "Failed to load fields of TRX file %s. %s", fileName.c_str(), e.what());
+                    return false;
+                }
+            }
         }
 
     } else {
@@ -641,6 +654,9 @@ void NIBR::TractogramReader::producerLoop()
 
     while (!stop_producer) {
 
+        // This must be checked before waiting for space in the buffer. In preload mode, there is no space after everything is read.
+        if (streamlines_read_from_file >= numberOfStreamlines) break;
+
         disp(MSG_DEBUG, "Buffering...");
         
         {
@@ -651,8 +667,6 @@ void NIBR::TractogramReader::producerLoop()
         }
 
         if (stop_producer) break;
-
-        if (streamlines_read_from_file >= numberOfStreamlines) break;
 
         std::size_t batchReadSize = 0;
 
@@ -704,6 +718,7 @@ std::tuple<bool, Streamline, std::size_t> NIBR::TractogramReader::getNextStreaml
 
     if (isPreloadMode) {
         buffer_cv.wait(lock, [this, n]{ return n < streamline_buffer.size() || producer_finished; });
+        if (n >= streamline_buffer.size()) return {false, Streamline(), 0};
         return {true, streamline_buffer.at(n), n};
     } else {
         Streamline s = std::move(streamline_buffer.front());
@@ -1076,7 +1091,7 @@ Tractogram NIBR::TractogramReader::getTractogram() {
 
     if (isPreloadMode) {
         std::unique_lock<std::mutex> lock(buffer_mutex);
-        buffer_cv.wait(lock, [this] { return producer_finished && streamline_buffer.size() == numberOfStreamlines; });
+        buffer_cv.wait(lock, [this] { return producer_finished.load(); });
         all_streamlines.assign(streamline_buffer.begin(), streamline_buffer.end());
         return all_streamlines;
     }
@@ -1119,11 +1134,12 @@ const std::vector<uint64_t>& NIBR::TractogramReader::getNumberOfPoints()
     // In preload mode, we need the full buffer to calculate this from memory
     if (isPreloadMode) {
         std::unique_lock<std::mutex> lock(buffer_mutex);
-        buffer_cv.wait(lock, [this] { return producer_finished && streamline_buffer.size() == numberOfStreamlines; });
+        buffer_cv.wait(lock, [this] { return producer_finished.load(); });
         
         uint64_t cumulativeSum = 0;
         for (std::size_t i = 0; i < numberOfStreamlines; ++i) {
-            cumulativeSum           += streamline_buffer.at(i).size();
+            if (i < streamline_buffer.size()) // There can be fewer streamlines if the file is cut
+                cumulativeSum       += streamline_buffer[i].size();
             numberOfPoints[i + 1]    = cumulativeSum;
         }
         return numberOfPoints;

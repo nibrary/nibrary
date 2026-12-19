@@ -8,6 +8,7 @@
 #include "niftilib/nifti2/nifti2_io.h"
 #include "interpolation.h"
 #include "orientation.h"
+#include <algorithm>
 #include <cstdint>
 
 // The domain of image is 
@@ -338,6 +339,8 @@ namespace NIBR
     template<typename T>
     NIBR::Image<T>& NIBR::Image<T>::operator=(const Image<T>& img) {
 
+        if (this == &img) return *this;
+
         filePath            = img.filePath;
         fileExtension       = img.fileExtension;
         description         = img.description;
@@ -469,9 +472,15 @@ namespace NIBR
     template<typename T>
     void   Image<T>::operator()(int64_t i, int64_t j, int64_t k, T* out) {
         if ((i<0) || (j<0) || (k<0) || (i>=imgDims[0]) || (j>=imgDims[1]) || (k>=imgDims[2]))
-            memset(out,outsideVal,valCnt*sizeof(T));
-        else
-            out = data + i*s2i[0] + j*s2i[1] + k*s2i[2];
+            std::fill_n(out,valCnt,outsideVal);
+        else {
+            const T* vox = data + i*s2i[0] + j*s2i[1] + k*s2i[2];
+            for (int64_t o=0; o<imgDims[6]; o++)
+                for (int64_t n=0; n<imgDims[5]; n++)
+                    for (int64_t m=0; m<imgDims[4]; m++)
+                        for (int64_t l=0; l<imgDims[3]; l++)
+                            *out++ = vox[l*s2i[3] + m*s2i[4] + n*s2i[5] + o*s2i[6]];
+        }
     }
 
     template<typename T>

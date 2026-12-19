@@ -29,5 +29,6 @@ NIBR::RandomDoer::~RandomDoer() {
 }
 
 void NIBR::RandomDoer::init_uniform_int(int limit) {
+	delete unidis_int;
 	unidis_int 		= new std::uniform_int_distribution<int>(0,limit);
 }

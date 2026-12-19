@@ -4,6 +4,7 @@
 #include "math/core.h"
 #include "dMRI/tractography/io/tractogramReader.h"
 #include "image/image.h"
+#include <mutex>
 #include <set>
 
 namespace NIBR 
@@ -49,6 +50,7 @@ namespace NIBR
         std::vector<int> original_labels;                // labels fetched from the image
         std::vector<int> labels;                         // modified labels for faster vector access
         std::vector<std::vector<std::set<size_t>>> conn; // indices of streamlines
+        std::mutex       modifier;                       // conn is changed by many threads
         size_t labelCnt;
 
     };

@@ -87,6 +87,11 @@ call build_win.bat
 Edit the `build_win.bat` script to customize your installation.
 
 #
+### Unit tests
+
+See [tests/README.md](tests/README.md).
+
+#
 ### Third-Party software
 
 nibrary utilizes the following third-party libraries, which are included as Git submodules and are built *locally* as part of the nibrary build process:

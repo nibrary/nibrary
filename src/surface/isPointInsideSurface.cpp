@@ -30,6 +30,8 @@ void NIBR::Surface::enablePointCheck(float gridRes) {
 
 bool NIBR::Surface::isPointInside_basedOnWindingNumber(float* p) {
 
+    if (fwn_bvh.F.size()==0) return false; // Surface is empty, see prepIglAABBTree
+
     Eigen::MatrixXd point(1,3);
 
     point(0,0) = p[0];

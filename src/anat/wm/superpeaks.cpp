@@ -65,7 +65,7 @@ bool NIBR::superpeaks(
         
         problem.data[n] = FDM_EXTERIOR; // Initialize all points as FDM_EXTERIOR        
 
-        int64_t ijk[3];
+        int64_t ijk[7];
         problem.ind2sub(n,ijk);
 
         int8_t wmVal = procWMLabel.data[n];

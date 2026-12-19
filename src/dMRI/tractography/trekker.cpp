@@ -65,7 +65,7 @@ void Trekker::seed_surface_useNormForDir(bool useNorm) {TRACKER::seed.useSurfNor
 bool Trekker::pathway_addSeed(std::vector<std::string> rule) { 
 
     if (TRACKER::pw.hasSeed()) {
-        TRACKER::pw.remove(TRACKER::pw.getSeedRuleInd());
+        pathway_remove(TRACKER::pw.getSeedRuleInd());
     } 
     
     auto r = parseSeedInput(rule);
@@ -95,7 +95,7 @@ bool Trekker::pathway_xact(std::string xact_fname, int xact_options) {
     
     // First delete the existing seed rule if defined
     if (TRACKER::pw.hasSeed()) {
-        TRACKER::pw.remove(TRACKER::pw.getSeedRuleInd());
+        pathway_remove(TRACKER::pw.getSeedRuleInd());
     } 
     
     auto [success,seed,rules] = parseXactInput(xact_fname, XactTrackOption(xact_options)); 
@@ -118,7 +118,7 @@ bool Trekker::pathway_xact(std::string xact_fname, int xact_options) {
 }
 
 
-bool Trekker::pathway_remove(int ruleInd)                   {return TRACKER::pw.remove(ruleInd);}
+bool Trekker::pathway_remove(int ruleInd)                   {bool removed = TRACKER::pw.remove(ruleInd); TRACKER::seed.refresh(); return removed;}
 bool Trekker::pathway_minLength(double len)                 {return TRACKER::pw.setMinLength(len);}
 bool Trekker::pathway_maxLength(double len)                 {return TRACKER::pw.setMaxLength(len);}
 bool Trekker::pathway_stopAtMax(bool q)                     {return TRACKER::pw.stopAtMax(q);}

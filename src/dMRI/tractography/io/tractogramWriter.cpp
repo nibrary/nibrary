@@ -93,6 +93,15 @@ void TractogramWriter::setTRXFields(const std::vector<TractogramField>& fields)
     }
 }
 
+void TractogramWriter::setTRXGroups(const std::map<std::string, std::vector<uint32_t>>& groups)
+{
+    if (pImpl_) {
+        pImpl_->setTRXGroups(groups);
+    } else {
+        disp(MSG_WARN, "Cannot set TRX groups: writer implementation is null.");
+    }
+}
+
 bool TractogramWriter::open() 
 {
     if (!pImpl_) {
@@ -448,6 +457,11 @@ template bool writeTractogram<long double>  (std::string out_fname, const Tracto
 
 bool writeTractogram(std::string out_fname, const Tractogram& tractogram, const std::vector<TractogramField>& fields)
 {
+    return writeTractogram(out_fname, tractogram, fields, {});
+}
+
+bool writeTractogram(std::string out_fname, const Tractogram& tractogram, const std::vector<TractogramField>& fields, const std::map<std::string, std::vector<uint32_t>>& groups)
+{
     const std::string ext = getFileExtension(out_fname);
 
     if (ext != "vtk" && ext != "trx") {
@@ -460,6 +474,7 @@ bool writeTractogram(std::string out_fname, const Tractogram& tractogram, const 
 
     if (ext == "vtk") writer.setVTKFields(fields);
     if (ext == "trx") writer.setTRXFields(fields);
+    if (ext == "trx") writer.setTRXGroups(groups);
     if (!writer.open())    return false;
 
     const size_t single_batch_threshold = WRITE_BUFFER_SIZE * 5;
@@ -491,20 +506,6 @@ bool writeTractogram(std::string out_fname, const Tractogram& tractogram, const 
     }
     
     return writer.close();
-}
-
-
-bool writeTractogram(std::string out_fname, const Tractogram& tractogram, const std::vector<TractogramField>& fields, const std::map<std::string, std::vector<uint32_t>>& groups)
-{
-    if (!writeTractogram(out_fname, tractogram, fields)) return false;
-    if (groups.empty() || getFileExtension(out_fname) != "trx") return true;
-    try {
-        trx::append_groups_to_zip(out_fname, groups);
-    } catch (const std::exception& e) {
-        disp(MSG_ERROR, "Failed to write TRX groups to %s: %s", out_fname.c_str(), e.what());
-        return false;
-    }
-    return true;
 }
 
 
@@ -548,13 +549,24 @@ bool writeTractogram(std::string out_fname, NIBR::TractogramReader* reader, cons
 
     // Handle fields for VTK and TRX formats
     std::string ext = getFileExtension(out_fname);
+    std::vector<NIBR::TractogramField> fields_to_keep;
+
+    // Deletes the fields at the end, since the function has many exits
+    struct FieldCleaner {
+        std::vector<NIBR::TractogramField>& fields;
+        NIBR::TractogramReader&             reader;
+        const std::vector<size_t>&          indices;
+        ~FieldCleaner() { for (auto& field : fields) clearField(field, reader, indices); }
+    } fieldCleaner{fields_to_keep, *reader, idx_to_keep};
+
     if (ext == "vtk" || ext == "trx") {
-        std::vector<NIBR::TractogramField> fields_to_keep = NIBR::readTractogramFields(*reader, idx_to_keep);
+        fields_to_keep = NIBR::readTractogramFields(*reader, idx_to_keep);
         
         if (ext == "vtk") {
             writer.setVTKFields(fields_to_keep);
         } else if (ext == "trx") {
             writer.setTRXFields(fields_to_keep);
+            writer.setTRXGroups(NIBR::subsetGroups(reader->getGroups(), idx_to_keep));
         }
 
     }
@@ -638,15 +650,7 @@ bool writeTractogram(std::string out_fname, NIBR::TractogramReader* reader, cons
         }
     }
 
-    if (writer.close()) {
-        if (ext == "trx") {
-            auto subGroups = NIBR::subsetGroups(reader->getGroups(), idx_to_keep);
-            trx::append_groups_to_zip(out_fname, subGroups);
-        }
-        return true;
-    }
-    
-    return false;
+    return writer.close();
 }
 
 

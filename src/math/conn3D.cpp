@@ -16,7 +16,7 @@ std::vector<std::vector<int>> NIBR::get3DNeighbors(NIBR::CONN3D connType) {
                 out.push_back({N18[i][0], N18[i][1], N18[i][2]});
             break;
         case CONN27:
-            for (int i = 0; i < 27; i++)
+            for (int i = 0; i < 26; i++)
                 out.push_back({N27[i][0], N27[i][1], N27[i][2]});
             break;
     }

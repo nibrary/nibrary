@@ -1,0 +1,341 @@
+#include "helpers.h"
+#include <set>
+
+using namespace NIBR;
+
+TEST_SUITE_BEGIN("labels");
+
+static void makeGrid(Image<bool>& img, const int64_t* dims)
+{
+    const float pixDims[3] = {1,1,1};
+    const float ijk2xyz[3][4] = {{1,0,0,0},{0,1,0,0},{0,0,1,0}};
+    img.create(3, dims, pixDims, ijk2xyz, true);
+}
+
+struct Topology { int pieces; int cavities; int tunnels; };
+
+// Pieces are 27-connected, and the outside is 6-connected
+template<typename F>
+static Topology topology(const int64_t* dims, F inside)
+{
+    Image<bool> img, outside;
+    int64_t imgDims[3] = {dims[0]+2, dims[1]+2, dims[2]+2};
+    makeGrid(img, imgDims);
+    makeGrid(outside, imgDims);
+
+    // Voxels are cubes that share their faces, edges and corners. Euler number = corners - edges + faces - cubes
+    std::set<std::array<int64_t,3>> parts;
+    for (int64_t n = 0; n < img.voxCnt; n++) {
+        int64_t i,j,k;
+        img.ind2sub(n,i,j,k);
+        const bool isEdge = (i==0) || (j==0) || (k==0) || (i==imgDims[0]-1) || (j==imgDims[1]-1) || (k==imgDims[2]-1);
+        img.data[n]     = !isEdge && inside(i-1,j-1,k-1);
+        outside.data[n] = !img.data[n];
+        if (!img.data[n]) continue;
+        for (int x = 0; x < 3; x++) for (int y = 0; y < 3; y++) for (int z = 0; z < 3; z++) parts.insert({2*i+x, 2*j+y, 2*k+z});
+    }
+    int euler = 0;
+    for (const auto& p : parts) euler += ((p[0] + p[1] + p[2]) % 2 == 0) ? 1 : -1;
+
+    Topology t;
+    t.pieces   = int(std::get<1>(imgConnectedComponents(img,    CONN27)).size()) - 1;
+    t.cavities = int(std::get<1>(imgConnectedComponents(outside,CONN6 )).size()) - 2;
+    t.tunnels  = t.pieces + t.cavities - euler;
+    return t;
+}
+
+static Topology topology(Image<bool>& img)
+{
+    return topology(img.imgDims, [&](int64_t i, int64_t j, int64_t k) { return bool(img.data[img.sub2ind(i,j,k)]); });
+}
+
+static void checkTopology(const Topology& t, int pieces, int cavities, int tunnels)
+{
+    CHECK(t.pieces   == pieces);
+    CHECK(t.cavities == cavities);
+    CHECK(t.tunnels  == tunnels);
+}
+
+template<typename F>
+static void fill(Image<bool>& img, F f)
+{
+    int64_t dims[3] = {11,11,11};
+    makeGrid(img, dims);
+    for (int64_t n = 0; n < img.voxCnt; n++) {
+        int64_t i,j,k;
+        img.ind2sub(n,i,j,k);
+        img.data[n] = f(i-5,j-5,k-5);
+    }
+}
+
+static int count(Image<bool>& img)
+{
+    int c = 0;
+    for (int64_t n = 0; n < img.voxCnt; n++) c += img.data[n];
+    return c;
+}
+
+TEST_CASE("peeling does not change the topology")
+{
+    Image<bool> mask, keep;
+    Image<float> order;
+    auto cube  = [](int64_t x, int64_t y, int64_t z) { return std::max({std::abs(x),std::abs(y),std::abs(z)}) <= 5; }; // Touches the edges of the image
+    auto ring  = [](int64_t x, int64_t y, int64_t z) { return (z == 0) && (std::max(std::abs(x),std::abs(y)) == 3); };
+    auto shell = [](int64_t x, int64_t y, int64_t z) { return std::max({std::abs(x),std::abs(y),std::abs(z)}) == 3; };
+
+    fill(mask, cube);
+    order.createFromTemplate(mask, true);
+
+    SUBCASE("a cube becomes a single voxel")
+    {
+        fill(keep, [](int64_t, int64_t, int64_t) { return false; });
+        REQUIRE(imgPeel(mask, keep, order));
+        CHECK(count(mask) == 1);
+    }
+
+    SUBCASE("a ring is closed with a membrane")
+    {
+        fill(keep, ring);
+        checkTopology(topology(keep), 1, 0, 1);
+        for (int64_t n = 0; n < order.voxCnt; n++) { int64_t i,j,k; order.ind2sub(n,i,j,k); order.data[n] = -float(std::abs(k-5)); }
+        REQUIRE(imgPeel(mask, keep, order));
+        checkTopology(topology(mask), 1, 0, 0);
+        CHECK(count(mask) > count(keep));
+        CHECK(count(mask) < 60); // 24 voxels of the ring, and around 25 to close it
+    }
+
+    SUBCASE("a cavity is filled")
+    {
+        fill(keep, shell);
+        checkTopology(topology(keep), 1, 1, 0);
+        REQUIRE(imgPeel(mask, keep, order));
+        checkTopology(topology(mask), 1, 0, 0);
+        CHECK(count(mask) == 7*7*7);
+    }
+
+    SUBCASE("separate pieces are joined")
+    {
+        fill(keep, [](int64_t x, int64_t y, int64_t z) { return (std::abs(x) == 4) && (y == 0) && (z == 0); });
+        for (int64_t n = 0; n < order.voxCnt; n++) { int64_t i,j,k; order.ind2sub(n,i,j,k); order.data[n] = -float(std::abs(j-5) + std::abs(k-5)); }
+        REQUIRE(imgPeel(mask, keep, order));
+        checkTopology(topology(mask), 1, 0, 0);
+        CHECK(count(mask) == 9);
+    }
+
+    SUBCASE("tunnels and cavities of the mask stay")
+    {
+        fill(keep, [](int64_t, int64_t, int64_t) { return false; });
+        fill(mask, ring);
+        REQUIRE(imgPeel(mask, keep, order));
+        checkTopology(topology(mask), 1, 0, 1);
+        fill(mask, shell);
+        REQUIRE(imgPeel(mask, keep, order));
+        checkTopology(topology(mask), 1, 1, 0);
+    }
+
+    SUBCASE("voxels with large order values stay when there is a choice")
+    {
+        fill(keep, [](int64_t, int64_t, int64_t) { return false; });
+        for (int64_t n = 0; n < order.voxCnt; n++) { int64_t i,j,k; order.ind2sub(n,i,j,k); order.data[n] = float(i); }
+        REQUIRE(imgPeel(mask, keep, order));
+        REQUIRE(count(mask) == 1);
+        for (int64_t n = 0; n < mask.voxCnt; n++) if (mask.data[n]) CHECK(order.data[n] == 10);
+    }
+
+    SUBCASE("dimensions must match")
+    {
+        int64_t dims[3] = {5,5,5};
+        makeGrid(keep, dims);
+        CHECK_FALSE(imgPeel(mask, keep, order));
+    }
+}
+
+TEST_CASE("growing does not change the topology")
+{
+    Image<bool> mask, limit;
+    Image<float> order;
+    fill(mask,  [](int64_t x, int64_t y, int64_t z) { return (x == 3) && (y == 0) && (z == 0); });
+    order.createFromTemplate(mask, true);
+
+    SUBCASE("a cube is filled")
+    {
+        fill(limit, [](int64_t, int64_t, int64_t) { return true; });
+        REQUIRE(imgGrow(mask, limit, order));
+        CHECK(count(mask) == 11*11*11);
+    }
+
+    SUBCASE("a ring is not closed")
+    {
+        fill(limit, [](int64_t x, int64_t y, int64_t z) { return (z == 0) && (std::max(std::abs(x),std::abs(y)) == 3); });
+        REQUIRE(imgGrow(mask, limit, order));
+        checkTopology(topology(mask), 1, 0, 0);
+        CHECK(count(mask) < count(limit));
+        CHECK(count(mask) >= count(limit) - 2);
+    }
+}
+
+TEST_CASE("defects of a mask are removed")
+{
+    // A thick ring with a thin part at x < 0, a cavity, and a separate voxel
+    Image<bool> mask;
+    Image<float> order;
+    fill(mask, [](int64_t x, int64_t y, int64_t z) {
+        if ((x ==  4) && (y == 0) && (z == 0)) return false;
+        if ((x == -5) && (y == 5) && (z == 5)) return true;
+        const int64_t r = std::max(std::abs(x),std::abs(y));
+        if ((x < 0) && (y == 0)) return (r == 4) && (z == 0);
+        return (r >= 3) && (std::abs(z) <= 1);
+    });
+    order.createFromTemplate(mask, true);
+    for (int64_t n = 0; n < order.voxCnt; n++) { int64_t i,j,k; order.ind2sub(n,i,j,k); order.data[n] = (i < 5 && j == 5) ? 1 : 2; }
+
+    checkTopology(topology(mask), 2, 1, 1);
+    const int before = count(mask);
+    REQUIRE(imgMakeSolid(mask, order));
+    checkTopology(topology(mask), 1, 0, 0);
+    CHECK(count(mask) == before - 1); // Cavity is filled, the separate voxel is removed, and the thin part is cut
+    CHECK(mask.data[mask.sub2ind(int64_t(9),int64_t(5),int64_t(5))]);
+    CHECK_FALSE(mask.data[mask.sub2ind(int64_t(1),int64_t(5),int64_t(5))]);
+
+    fill(mask, [](int64_t, int64_t, int64_t) { return false; });
+    CHECK(imgMakeSolid(mask, order));
+    CHECK(count(mask) == 0);
+}
+
+struct Labels {
+    Image<int8_t> label;
+    Image<float>  dist, depth;
+    bool          success = false;
+
+    // Cortex covers the mesh except where x > open
+    Labels(Surface surf, float open, float minSup, float maxSup)
+    {
+        std::vector<int> cortex;
+        for (int n = 0; n < surf.nv; n++) cortex.push_back(surf.vertices[n][0] <= open);
+        SurfaceField  field = surf.makeVertField("cortex", cortex);
+        Image<int8_t> noTemplate;
+        Surface       openWm, openDeepWm;
+        success = wmSurf2wmLabel(label, dist, depth, false, openWm, openDeepWm, surf, field, noTemplate, 1, 5, 1, minSup, maxSup);
+        surf.clearField(field);
+    }
+
+    bool isDeep(int64_t i, int64_t j, int64_t k) { return label.data[label.sub2ind(i,j,k)] == WM_DEEP; }
+    Topology deep() { return topology(label.imgDims, [&](int64_t i, int64_t j, int64_t k) { return isDeep(i,j,k); }); }
+
+    bool touchesOutside(int64_t n)
+    {
+        int64_t i,j,k;
+        label.ind2sub(n,i,j,k);
+        for (const auto& o : N6) if (!label.isInside(i+o[0],j+o[1],k+o[2]) || (label.data[label.sub2ind(i+o[0],j+o[1],k+o[2])] == OUTSIDE)) return true;
+        return false;
+    }
+};
+
+TEST_CASE("minimum thickness of superficial white matter is used")
+{
+    // All voxels in a sphere have the same large depth, so here only the minimum thickness makes superficial white matter
+    for (float minSup : {2.0f, 4.0f}) {
+        Labels wm(makeSphere(12, 64), 100, minSup, 1);
+        REQUIRE(wm.success);
+        int tooClose = 0, deep = 0, superficial = 0;
+        for (int64_t n = 0; n < wm.label.voxCnt; n++) {
+            if (wm.label.data[n] == WM_DEEP)        { deep++; tooClose += (wm.dist.data[n] <= minSup); }
+            if (wm.label.data[n] == WM_SUPERFICIAL) { superficial++; }
+        }
+        INFO("minimum thickness ", minSup);
+        CHECK(tooClose == 0);
+        CHECK(superficial > 0);
+        CHECK(deep == doctest::Approx(4.0/3.0*PI*std::pow(12-minSup,3)).epsilon(0.1));
+        checkTopology(wm.deep(), 1, 0, 0);
+    }
+}
+
+TEST_CASE("white matter depth is the biggest sphere that includes the voxel")
+{
+    // Many voxels in a box have the same distance to the surface
+    Labels wm(surfMakeBox({-10,10,-10,10,-5,5}), 100, 1, 3);
+    REQUIRE(wm.success);
+
+    int wrong = 0, inside = 0;
+    for (int64_t n = 0; n < wm.label.voxCnt; n++) {
+        if (wm.dist.data[n] <= 0) continue;
+        inside++;
+        float p[3], q[3], depth = 0;
+        wm.label.to_xyz(n,p);
+        for (int64_t m = 0; m < wm.label.voxCnt; m++) {
+            if (wm.dist.data[m] <= depth) continue;
+            wm.label.to_xyz(m,q);
+            if (dist(p,q) <= wm.dist.data[m]) depth = wm.dist.data[m];
+        }
+        wrong += std::fabs(depth - wm.depth.data[n]) > 1e-3;
+    }
+    CHECK(inside > 3000);
+    CHECK(wrong == 0);
+}
+
+TEST_CASE("deep white matter has no holes, and covers the open part of the surface")
+{
+    for (float open : {3.0f, 6.0f, 9.0f}) {
+
+        // Rough edge for the open part
+        Surface surf = makeSphere(12, 96);
+        Labels wm(surf, open, 1, 3);
+        REQUIRE(wm.success);
+        INFO("open above ", open);
+        checkTopology(wm.deep(), 1, 0, 0);
+
+        int exposed = 0, sheet = 0;
+        for (int64_t n = 0; n < wm.label.voxCnt; n++) {
+            exposed += (wm.label.data[n] == WM_SUPERFICIAL) && wm.touchesOutside(n);
+            sheet   += (wm.label.data[n] == WM_DEEP)        && wm.touchesOutside(n);
+        }
+        CHECK(exposed == 0);
+        CHECK(sheet > 0);
+    }
+}
+
+TEST_CASE("deep white matter has no holes when the mask has")
+{
+    // A thick letter C, with ends that are closer than a voxel. So they touch each other in the mask, which makes a tunnel.
+    Surface surf = makeSphere(1, 96);
+    for (int n = 0; n < surf.nv; n++) {
+        float* v = surf.vertices[n];
+        const float s     = std::sqrt(v[1]*v[1] + v[2]*v[2]);
+        const float thick = (s > 0) ? 4*std::min(1.0f, 100*(1-std::fabs(v[0])))/s : 0;
+        const float angle = v[0]*float(PI)*0.995f + 0.35f; // Oblique, so the gap misses some voxel centers
+        const float r     = 10 + thick*v[1];
+        const float z     = -thick*v[2]; // Keeps the normals outwards
+        v[0] = r*std::cos(angle);
+        v[1] = r*std::sin(angle);
+        v[2] = z;
+    }
+    Labels wm(surf, 100, 0.5f, 1);
+    REQUIRE(wm.success);
+    const Topology mask = topology(wm.label.imgDims, [&](int64_t i, int64_t j, int64_t k) {
+        const int8_t v = wm.label.data[wm.label.sub2ind(i,j,k)];
+        return (v > OUTSIDE) && (v < WM_BOUNDARY);
+    });
+    REQUIRE(mask.pieces == 1);
+    REQUIRE(mask.tunnels > 0);
+    checkTopology(wm.deep(), 1, 0, 0);
+}
+
+TEST_CASE("white matter labels do not depend on the number of threads")
+{
+    Surface box = surfMakeBox({-10,10,-10,10,-5,5});
+    auto run = [&](int threads) { ThreadCount t(threads); return Labels(box, 5, 1, 3); };
+    Labels a = run(1);
+    Labels b = run(8);
+    REQUIRE(a.label.voxCnt == b.label.voxCnt);
+    int different = 0;
+    for (int64_t n = 0; n < a.label.voxCnt; n++) different += (a.label.data[n] != b.label.data[n]) || (a.depth.data[n] != b.depth.data[n]);
+    CHECK(different == 0);
+}
+
+TEST_CASE("memory: white matter labels")
+{
+    Surface sphere = makeSphere(6, 24);
+    checkNoLeak([&]() { Labels wm(sphere, 3, 1, 2); });
+}
+
+TEST_SUITE_END();

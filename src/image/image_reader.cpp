@@ -125,10 +125,11 @@ bool NIBR::Image<T>::read_nii() {
 
     if (nifti_image_load(nim)==-1) {
         disp(MSG_FATAL,"Cannot read nifti image: %s",filePath.c_str());
+        nifti_image_free(nim);
         return false;
     }
 
-
+    deallocData();
     data = new T[numel]();
     // data = (T*) malloc(numel*sizeof(T));
 
@@ -160,7 +161,7 @@ bool NIBR::Image<T>::read_nii() {
         default:
             nifti_image_free(nim);
             disp(MSG_FATAL,"Can't read nifti file. Unknown datatype");
-            break;
+            return false;
     }
 
     nifti_image_free(nim);
@@ -226,6 +227,7 @@ bool NIBR::Image<T>::read_mghz() {
             return false;
         }
 
+        deallocData();
         data = new T[numel]();
         // data = (T*) malloc(numel*sizeof(T));
 
@@ -337,6 +339,7 @@ bool NIBR::Image<T>::read_dcm() {
         return false;
     }
 
+    deallocData();
     data = new T[numel]();
 
     bool reIdx = false;

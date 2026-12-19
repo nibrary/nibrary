@@ -99,7 +99,7 @@ void NIBR::surfacePVF(NIBR::Image<float>* img, NIBR::Surface* surf)
     auto estimPartVol = [&](const NIBR::MT::TASK& task)->void {
         
         int64_t ind = task.no;
-        int64_t ijk[3];
+        int64_t ijk[7];
         float   xyz[3];
 
         img->ind2sub(ind,ijk);

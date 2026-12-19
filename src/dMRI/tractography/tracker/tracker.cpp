@@ -42,9 +42,11 @@ Tractogram&      TRACKER::getTractogram()   {return TRACKER::tractogram;   }
 
 TRACKER::Logger& TRACKER::getLogger()       {return TRACKER::trackerLogger;}
 
-TractogramField& TRACKER::getSeedIndexField() {
+// Uses streamlineLength and currentCount, so it must be called before they are reset
+static void clearSeedIndexField() {
 
-    // Clear existing values if any
+    using namespace TRACKER;
+
     if (seedIndexField.data != NULL) {
         int*** toDel = reinterpret_cast<int***>(seedIndexField.data);
         for (size_t s = 0; s < currentCount; s++) {
@@ -54,7 +56,15 @@ TractogramField& TRACKER::getSeedIndexField() {
             delete[] toDel[s];
         }
         delete[] toDel;
+        seedIndexField.data = NULL;
     }
+
+}
+
+TractogramField& TRACKER::getSeedIndexField() {
+
+    // Clear existing values if any
+    clearSeedIndexField();
 
     // Prepare seed index field
     int*** idx = new int**[currentCount];
@@ -89,19 +99,9 @@ void TRACKER::reset() {
     idleTimeLimit = (idleTimeLimit<=0) ? DEFAULT_IDLETIMELIMIT : idleTimeLimit;
     
     // Reset seedIndex and seedIndexField
+    clearSeedIndexField();
     seedIndex.clear();
     streamlineLength.clear();
-    
-    if (seedIndexField.data != NULL) {
-        int*** toDel = reinterpret_cast<int***>(seedIndexField.data);
-        for (size_t s = 0; s < currentCount; s++) {
-            for (int l = 0; l < streamlineLength[s]; l++) {
-                delete[] toDel[s][l];
-            }
-            delete[] toDel[s];
-        }
-        delete[] toDel;
-    }   
 
     // Reset derived parameters
     tractogram.clear();

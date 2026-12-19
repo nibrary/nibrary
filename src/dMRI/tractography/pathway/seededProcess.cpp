@@ -55,6 +55,7 @@ void NIBR::Pathway::seededProcess(NIBR::Walker* walker) {
     do {
 
         disp(MSG_DEBUG,"\n\nTRIAL: %d", trials);
+        trials++; // Counted here, because rejected seeds continue with the next trial without reaching the end of the loop
         softReset(walker);         
 
         if (!getSeedInd(walker)) {
@@ -214,8 +215,7 @@ void NIBR::Pathway::seededProcess(NIBR::Walker* walker) {
 
         if (walker->action == KEEP)
             return;
-        
-        trials++;
+
     } 
     while (trials < seedTrials);
 

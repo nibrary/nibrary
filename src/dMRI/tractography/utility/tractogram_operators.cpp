@@ -54,11 +54,11 @@ std::vector<float> NIBR::getTractogramBBox(NIBR::TractogramReader* tractogram) {
     tractogram->reset();
 
     bb[0] = std::numeric_limits<float>::max();
-    bb[1] = std::numeric_limits<float>::min();
+    bb[1] = std::numeric_limits<float>::lowest();
     bb[2] = std::numeric_limits<float>::max();
-    bb[3] = std::numeric_limits<float>::min();
+    bb[3] = std::numeric_limits<float>::lowest();
     bb[4] = std::numeric_limits<float>::max();
-    bb[5] = std::numeric_limits<float>::min();
+    bb[5] = std::numeric_limits<float>::lowest();
 
     std::mutex modifier;
 

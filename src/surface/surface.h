@@ -181,7 +181,6 @@ namespace NIBR
         bool isClosed();
         std::vector<double> calcAreasOfConnectedComponents();
         std::vector<double> calcVolumesOfConnectedComponents();
-        std::vector<double> calcAreasOfHoles();
 
         void toEigen();
         void fromEigen();

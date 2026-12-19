@@ -37,10 +37,11 @@ namespace NIBR
         void setTRXDtype(const std::string& dtype) override { dtype_ = dtype; }
         void setTRXReference(const Image<bool>& ref) override;
         void setTRXFields(const std::vector<TractogramField>& fields) override;
-        void setGroups(std::map<std::string, std::vector<uint32_t>> groups) { groups_ = std::move(groups); }
+        void setTRXGroups(const std::map<std::string, std::vector<uint32_t>>& groups) override { groups_ = groups; }
 
     private:
         bool writeEmptyFile();
+        bool writeGroups();
 
         std::string                                      filename_;
         std::string                                      dtype_            = "float16";
@@ -51,6 +52,10 @@ namespace NIBR
         std::array<uint16_t,3>                           ref_dims_         = {0, 0, 0};
         std::vector<TractogramField>                     fields_;
         std::vector<size_t>                              lengths_;   // point count per streamline, in write order
+
+        // Empty streamlines are not written, but fields have values for all the streamlines
+        size_t              inputStreamlineCount_ = 0;
+        std::vector<size_t> writtenIndices_;            // Input index of each written streamline
         std::map<std::string, std::vector<uint32_t>>     groups_;
     };
 }

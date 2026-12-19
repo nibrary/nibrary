@@ -208,7 +208,7 @@ namespace NIBR
 
 		p.reserve(N);
 
-		for (size_t i=0; i<p.size(); i++) {
+		for (int i=0; i<N; i++) {
 			float* r = new float[3];
 			getARandomPointWithinBoundingBox(r,bb);
 			p.push_back(r);

@@ -15,6 +15,7 @@
 //    x = (-0.5 , Nx-0.5), i.e. the edges, -0.5 and Nx-0.5, are considered outside the image, and interpolation is done using std::round (std::round(-0.5)=-1,std::round(Nx-0.5)=Nx)
 //    y = (-0.5 , Ny-0.5)
 //    z = (-0.5 , Nz-0.5)
+// For linear interpolation, values are exact between 0 and Nx-1. They change linearly to the outside value from 0 to -1, and from Nx-1 to Nx.
 
 // Features:
 // 1. The indexing order of data can be changed by using the "indexData" function.

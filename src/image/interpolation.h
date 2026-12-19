@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 #include <cmath>
+#include <algorithm>
 
 #include "base/nibr.h"
 
@@ -68,15 +69,20 @@ namespace NIBR
         if ( cor_ijk[0]>0 && cor_ijk[1]>0 && cor_ijk[2]>0 && cor_ijk[0]<img->imgDims[0] && cor_ijk[1]<img->imgDims[1] && cor_ijk[2]<img->imgDims[2] )
             return INTERP_INSIDE;
         
-        if ( cor_ijk[0]<0 || cor_ijk[1]<0 || cor_ijk[2]<0 || cor_ijk[0]>=img->imgDims[0] || cor_ijk[1]>=img->imgDims[1] || cor_ijk[2]>=img->imgDims[2] )
-            return INTERP_OUTSIDE;
-        
-        if (cfs[0]>1) cfs[0] -= 1.0f;
-        if (cfs[1]>1) cfs[1] -= 1.0f;
-        if (cfs[2]>1) cfs[2] -= 1.0f;
-        if (cfs[0]<0) cfs[0] += 1.0f;
-        if (cfs[1]<0) cfs[1] += 1.0f;
-        if (cfs[2]<0) cfs[2] += 1.0f;
+        for (int n = 0; n < 3; n++) {
+
+            // Values change linearly to the outside value within one voxel of the first and the last slices.
+            // ijk is checked too, since values between -2 and -1 are also truncated to 0. The condition is also true for NAN.
+            if ( !(ijk[n] >= OUT_T(-1)) || cor_ijk[n] < 0 || cor_ijk[n] > img->imgDims[n] )
+                return INTERP_OUTSIDE;
+
+            // The point is exactly on the last slice. The outside value should not be used at all, since it can be NAN.
+            if ( cor_ijk[n] == img->imgDims[n] && cfs[n] >= OUT_T(1) ) {
+                cor_ijk[n]--;
+                cfs[n] = 0;
+            }
+
+        }
 
         return INTERP_BOUNDARY;
         
@@ -226,12 +232,12 @@ namespace NIBR
                 }
             
             case INTERP_OUTSIDE: {
-                memset(out,img->outsideVal,img->valCnt*sizeof(OUT_T));
+                std::fill_n(out,img->valCnt,OUT_T(img->outsideVal));
                 break;
             }
 
             default: {
-                memset(out,img->outsideVal,img->valCnt*sizeof(OUT_T));
+                std::fill_n(out,img->valCnt,OUT_T(img->outsideVal));
                 break;
             }
             
@@ -299,7 +305,7 @@ namespace NIBR
         int64_t   cor_ijk[3];
 
         if (init_interp_nearest(img, p, cor_ijk)==INTERP_OUTSIDE) {
-            memset(out,img->outsideVal,img->valCnt*sizeof(OUT_T));
+            std::fill_n(out,img->valCnt,OUT_T(img->outsideVal));
             return;
         } else {
             for (int64_t c=0; c<img->valCnt; c++)

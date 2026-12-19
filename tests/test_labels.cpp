@@ -320,6 +320,68 @@ TEST_CASE("deep white matter has no holes when the mask has")
     checkTopology(wm.deep(), 1, 0, 0);
 }
 
+TEST_CASE("thick parts of white matter are deep, and they are connected when the part between them is thin")
+{
+    // Two balls with 9 mm radius, and a 4 mm thick neck between them
+    Surface surf = makeSphere(1, 96);
+    for (int n = 0; n < surf.nv; n++) {
+        float* v = surf.vertices[n];
+        const float s = std::sqrt(v[1]*v[1] + v[2]*v[2]);
+        const float x = 21*v[0];
+        const float c = std::fabs(x) - 12;
+        const float r = (std::fabs(x) > 12) ? std::sqrt(std::max(0.0f, 81-c*c)) : std::max(2.0f, std::sqrt(std::max(0.0f, 81-c*c)));
+        v[0]  = x;
+        v[1] *= (s > 0) ? r/s : 0;
+        v[2] *= (s > 0) ? r/s : 0;
+    }
+    Labels wm(surf, 100, 1, 4);
+    REQUIRE(wm.success);
+    checkTopology(wm.deep(), 1, 0, 0);
+
+    int left = 0, right = 0, neck = 0, neckSuperficial = 0;
+    for (int64_t n = 0; n < wm.label.voxCnt; n++) {
+        float p[3];
+        wm.label.to_xyz(n,p);
+        const bool deep = wm.label.data[n] == WM_DEEP;
+        if (p[0] < -6) left  += deep;
+        if (p[0] >  6) right += deep;
+        if (std::fabs(p[0]) < 1.5f) {
+            neck            += deep;
+            neckSuperficial += (wm.label.data[n] > WM_DEEP) && (wm.label.data[n] < WM_BOUNDARY);
+        }
+    }
+    CHECK(left  > 500);
+    CHECK(right > 500);
+    CHECK(neck  > 0);
+    CHECK(neckSuperficial > 3*neck);
+}
+
+TEST_CASE("deep white matter of a ball matches the exact solution")
+{
+    // The map is u(r) = 1 - (R*sinh(r/L))/(r*sinh(R/L)) in a ball with radius R, where L is the maximum thickness
+    const double R = 14, L = 5;
+    double r = R; // Radius of deep white matter
+    while (1 - (R*std::sinh(r/L))/(r*std::sinh(R/L)) < 0.21) r -= 0.001;
+
+    Labels wm(makeSphere(R, 96), 100, 1, L);
+    REQUIRE(wm.success);
+    int deep = 0;
+    for (int64_t n = 0; n < wm.label.voxCnt; n++) deep += (wm.label.data[n] == WM_DEEP);
+    CHECK(deep == doctest::Approx(4.0/3.0*PI*r*r*r).epsilon(0.03));
+}
+
+TEST_CASE("thin white matter is superficial")
+{
+    Labels thin (surfMakeBox({-15,15,-15,15,-2,2}), 100, 1, 4);
+    Labels thick(surfMakeBox({-15,15,-15,15,-6,6}), 100, 1, 4);
+    REQUIRE(thin.success);
+    REQUIRE(thick.success);
+
+    auto countDeep = [](Labels& wm)->int { int c = 0; for (int64_t n = 0; n < wm.label.voxCnt; n++) c += (wm.label.data[n] == WM_DEEP); return c; };
+    CHECK(countDeep(thin)  == 1); // Deep WM is never empty
+    CHECK(countDeep(thick) > 1000);
+}
+
 TEST_CASE("white matter labels do not depend on the number of threads")
 {
     Surface box = surfMakeBox({-10,10,-10,10,-5,5});

@@ -287,27 +287,54 @@ TEST_CASE("imgResample with the same grid gives the same image")
     out.createFromTemplate(img, true);
     imgResample(&out, &img);
     float maxDiff = 0;
-    for (int64_t k = 0; k < img.imgDims[2]-1; k++) // See the bug below for the last voxels
-        for (int64_t j = 0; j < img.imgDims[1]-1; j++)
-            for (int64_t i = 0; i < img.imgDims[0]-1; i++)
+    for (int64_t k = 0; k < img.imgDims[2]; k++)
+        for (int64_t j = 0; j < img.imgDims[1]; j++)
+            for (int64_t i = 0; i < img.imgDims[0]; i++)
                 maxDiff = std::max(maxDiff, std::fabs(*img.at(i,j,k) - *out.at(i,j,k)));
     CHECK(maxDiff < 1e-4f);
 }
 
-// Values at the centers of the last voxels are replaced by the value outside the image, while there is a value for
-// the points that are up to two voxels away from the centers of the first voxels
-TEST_CASE("BUG: linear interpolation is different at the two ends of the image" * doctest::skip())
+TEST_CASE("linear interpolation is the same at the two ends of the image")
 {
     Image<float> img;
-    makeImage(img, 5, 5, 5);
+    makeImage(img, 5, 5, 5, 2);
     for (int64_t n = 0; n < img.numel; n++) img.data[n] = 1;
 
-    auto at = [&](float x) { float p[3] = {x,2,2}; return img(p); };
-    CHECK(at(0) == Approx(1));
-    CHECK(at(4) == Approx(1));
-    CHECK(at(-0.4f) == Approx(at(4.4f)));
-    CHECK(at(-1.5f) == 0);
-    CHECK(at(5.5f)  == 0);
+    // All the functions should give the same value
+    auto at = [&](int axis, float x) {
+        float  p[3]  = {2,2,2}, all[2];
+        double pd[3] = {2,2,2};
+        p[axis] = x; pd[axis] = x;
+        const float out = img(p);
+        img(p, all);
+        CHECK(img(p,1)   == Approx(out));
+        CHECK(all[0]     == Approx(out));
+        CHECK(all[1]     == Approx(out));
+        CHECK(img(pd)    == Approx(out));
+        return out;
+    };
+
+    for (int axis = 0; axis < 3; axis++) {
+        CHECK(at(axis,0) == Approx(1));
+        CHECK(at(axis,4) == Approx(1));
+        for (float d : {0.25f, 0.5f, 0.75f}) {
+            CHECK(at(axis,-d)   == Approx(1-d));
+            CHECK(at(axis,4+d)  == Approx(1-d));
+        }
+        for (float d : {1.0f, 1.001f, 1.5f, 1.999f, 2.5f, 100.0f}) {
+            CHECK(at(axis,-d)  == 0);
+            CHECK(at(axis,4+d) == 0);
+        }
+    }
+
+    // Values on the last slices don't depend on the value outside the image
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    img.setOutsideVal(nan);
+    float corner[3] = {4,4,4}, outside[3] = {2,2,9}, all[2] = {0,0};
+    CHECK(img(corner) == 1);
+    img(outside, all);
+    CHECK(std::isnan(all[0]));
+    CHECK(std::isnan(all[1]));
 }
 
 TEST_CASE("imgPad")
@@ -325,6 +352,26 @@ TEST_CASE("imgPad")
     float ijk[3] = {3,3,3}, xyz[3];
     img.to_xyz(ijk, xyz);
     checkPoint({xyz[0],xyz[1],xyz[2]}, 0, 0, 0);
+}
+
+TEST_CASE("imgPad with a padding value")
+{
+    Image<float> img, out;
+    makeImage(img, 2, 2, 2);
+    for (int n = 0; n < 8; n++) img.data[n] = n + 1;
+
+    imgPad(&out, &img, {1,0,0,0,0,2}, 2.5f);
+    CHECK(out.imgDims[0] == 3);
+    CHECK(out.imgDims[1] == 2);
+    CHECK(out.imgDims[2] == 4);
+    CHECK(*out.at(0,0,0) == 2.5f);
+    CHECK(*out.at(1,0,0) == 1);
+    CHECK(*out.at(2,1,1) == 8);
+    CHECK(*out.at(2,1,3) == 2.5f);
+
+    imgPad(&out, &img, {1,1,1}, float(NAN));
+    CHECK(std::isnan(*out.at(0,0,0)));
+    CHECK(*out.at(1,1,1) == 1);
 }
 
 static int countNonZero(Image<int>& img) { return int(getNonZeroIndices(&img).size()); }
@@ -402,6 +449,29 @@ TEST_CASE("isosurface and label2surface")
     sphere.calcVolume();
     CHECK(sphere.area   == Approx(4*PI*100).epsilon(0.02));
     CHECK(std::fabs(sphere.volume) == Approx(4.0/3.0*PI*1000).epsilon(0.02));
+}
+
+TEST_CASE("smoothing of spherical functions doesn't depend on the lengths of the directions")
+{
+    TempDir dir;
+    Image<float> img;
+    makeImage(img, 2, 2, 2, 3);
+    for (int64_t n = 0; n < 8; n++) img.data[img.sub2ind(n%2, (n/2)%2, n/4, 0)] = 1;
+    REQUIRE(img.write(dir / "sf.nii"));
+
+    // First two directions are 10 degrees apart. The last one is 90 degrees from the first one.
+    for (float scale : {1.0f, 3.0f, 0.1f}) {
+        std::string text;
+        for (auto& d : std::vector<std::vector<float>>{{1,0,0}, {0.9848078f,0.1736482f,0}, {0,0,1}})
+            text += std::to_string(d[0]*scale) + " " + std::to_string(d[1]*scale) + " " + std::to_string(d[2]*scale) + "\n";
+        writeText(dir / "dirs.txt", text);
+        SF_Image sf(dir / "sf.nii", dir / "dirs.txt", true);
+        REQUIRE(sf.read());
+        sf.smooth(20);
+        CHECK(sf.data[sf.sub2ind(1,1,1,0)] == Approx(0.5));
+        CHECK(sf.data[sf.sub2ind(1,1,1,1)] == Approx(0.5));
+        CHECK(sf.data[sf.sub2ind(1,1,1,2)] == Approx(0));
+    }
 }
 
 TEST_CASE("memory: nifti images that can't be read")

@@ -61,7 +61,7 @@ TEST_CASE("streamlines follow the FOD")
             if ((length < 4.9f) || (length > 100.1f)) wrongLength++;
             alongX += std::fabs(s.back()[0] - s.front()[0]) / dist(s.back(), s.front());
             for (auto& p : s)
-                if ((p[0] < -2) || (p[0] > 20) || (p[1] < -2) || (p[1] > 10) || (p[2] < -2) || (p[2] > 10)) outside++; // -2 because of the bug in linear interpolation, see test_image.cpp
+                if ((p[0] < -1) || (p[0] > 20) || (p[1] < -1) || (p[1] > 10) || (p[2] < -1) || (p[2] > 10)) outside++;
         }
         CHECK(wrongLength == 0);
         CHECK(outside     == 0);

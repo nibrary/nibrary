@@ -807,9 +807,12 @@ void NIBR::Surface::calcNormalsOfFaces() {
         areasOfFaces[n] = norm * 0.5;
         area += areasOfFaces[n];
 
-        normalsOfFaces[n][0] /= norm;
-        normalsOfFaces[n][1] /= norm;
-        normalsOfFaces[n][2] /= norm;
+        // Faces with zero area don't have a normal. It is left as 0, so it doesn't turn the normals of the vertices into NAN.
+        if (norm > 0) {
+            normalsOfFaces[n][0] /= norm;
+            normalsOfFaces[n][1] /= norm;
+            normalsOfFaces[n][2] /= norm;
+        }
         
     }
     
@@ -885,7 +888,7 @@ void NIBR::Surface::calcNormalsOfVertices() {
             normalsOfVertices[n][2] /= s;
         }
         
-        normalize(normalsOfVertices[n]);
+        if (norm(normalsOfVertices[n]) > 0) normalize(normalsOfVertices[n]);
         
     }
     

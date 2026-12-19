@@ -78,6 +78,18 @@ TEST_CASE("normals of vertices")
     CHECK(wrong == 0);
 }
 
+TEST_CASE("faces with zero area don't make the normals NAN")
+{
+    // Vertices of the last face are on the same line
+    std::vector<std::vector<float>> vertices = {{0,0,0}, {1,0,0}, {1,1,0}, {0,1,0}, {2,0,0}};
+    std::vector<std::vector<int>>   faces    = {{0,1,2}, {0,2,3}, {0,1,4}};
+    Surface surf(vertices, faces);
+    Surface moved = surfMoveVerticesAlongNormal(surf, 0.5f);
+    REQUIRE(moved.nv == 5);
+    for (int n = 0; n < 4; n++) CHECK(dist(moved.vertices[n], std::vector<float>{vertices[n][0], vertices[n][1], 0.5f}) < 1e-5f);
+    CHECK(dist(moved.vertices[4], vertices[4]) < 1e-5f); // This one is only on the face with zero area
+}
+
 TEST_CASE("surfGlueBoundaries makes a closed surface")
 {
     // Two halves of a box with a gap between them

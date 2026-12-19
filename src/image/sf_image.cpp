@@ -81,6 +81,11 @@ NIBR::SF_Image::SF_Image(std::string _filePath, std::string _dirPath, bool _isEv
 
     dirs = std::get<1>(tmp);
 
+    // Angular distances are only correct for unit vectors
+    for (auto& dir : dirs) {
+        if (norm(dir) > 0) normalize(dir);
+    }
+
     SF::init(dirs,isEven);
 
 }

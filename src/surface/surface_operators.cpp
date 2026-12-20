@@ -896,24 +896,25 @@ Surface NIBR::surfGlueBoundaries(const Surface& inp1, const Surface& inp2)
             int v1_s2 = s2.boundaries[bpair.second][currentIndex];
             int v2_s2 = s2.boundaries[bpair.second][nextIndex];
 
-            // Find the ordered edge containing the boundary edge
+            // Find the direction of the boundary edge in its face. The new face must use the opposite direction,
+            // so that both faces have the same side outside.
             bool edgeOrder = false;
             for (int n = 0; n < s1.nf; ++n) {
                 auto& face = s1.faces[n];
-                if      ( ((face[0] == v1_s1) && (face[1] == v2_s1)) || ((face[0] == v1_s1) && (face[2] == v2_s1)) || ((face[1] == v1_s1) && (face[2] == v2_s1)) ) {edgeOrder = true;  break;}
-                else if ( ((face[1] == v1_s1) && (face[0] == v2_s1)) || ((face[2] == v1_s1) && (face[0] == v2_s1)) || ((face[2] == v1_s1) && (face[1] == v2_s1)) ) {edgeOrder = false; break;}
+                if      ( ((face[0] == v1_s1) && (face[1] == v2_s1)) || ((face[1] == v1_s1) && (face[2] == v2_s1)) || ((face[2] == v1_s1) && (face[0] == v2_s1)) ) {edgeOrder = true;  break;}
+                else if ( ((face[1] == v1_s1) && (face[0] == v2_s1)) || ((face[2] == v1_s1) && (face[1] == v2_s1)) || ((face[0] == v1_s1) && (face[2] == v2_s1)) ) {edgeOrder = false; break;}
             }
 
-            out.faces[lastFaceInd][0] = edgeOrder ? v1_s1 : v2_s1;
-            out.faces[lastFaceInd][1] = edgeOrder ? v2_s1 : v1_s1;
+            out.faces[lastFaceInd][0] = edgeOrder ? v2_s1 : v1_s1;
+            out.faces[lastFaceInd][1] = edgeOrder ? v1_s1 : v2_s1;
             out.faces[lastFaceInd][2] = v2_s2 + s1.nv;
             lastFaceInd++;
 
             edgeOrder = false;
             for (int n = 0; n < s2.nf; ++n) {
                 auto& face = s2.faces[n];
-                if      ( ((face[0] == v1_s2) && (face[1] == v2_s2)) || ((face[0] == v1_s2) && (face[2] == v2_s2)) || ((face[1] == v1_s2) && (face[2] == v2_s2)) ) {edgeOrder = true;  break;}
-                else if ( ((face[1] == v1_s2) && (face[0] == v2_s2)) || ((face[2] == v1_s2) && (face[0] == v2_s2)) || ((face[2] == v1_s2) && (face[1] == v2_s2)) ) {edgeOrder = false; break;}
+                if      ( ((face[0] == v1_s2) && (face[1] == v2_s2)) || ((face[1] == v1_s2) && (face[2] == v2_s2)) || ((face[2] == v1_s2) && (face[0] == v2_s2)) ) {edgeOrder = true;  break;}
+                else if ( ((face[1] == v1_s2) && (face[0] == v2_s2)) || ((face[2] == v1_s2) && (face[1] == v2_s2)) || ((face[0] == v1_s2) && (face[2] == v2_s2)) ) {edgeOrder = false; break;}
             }
 
             out.faces[lastFaceInd][0] = v1_s1;

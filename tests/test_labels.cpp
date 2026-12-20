@@ -382,6 +382,281 @@ TEST_CASE("thin white matter is superficial")
     CHECK(countDeep(thick) > 1000);
 }
 
+TEST_CASE("superpeaks are correct at the tip of a thin gyrus")
+{
+    // Gyrus is 3 voxels thick and 25 voxels long. It is on top of deep white matter, and it is symmetric around i=10 and j=10.
+    Image<int8_t> label;
+    makeImage(label, 21, 21, 36);
+    auto inGyrus = [](int64_t i, int64_t j, int64_t k)->bool { return (std::abs(i-10) <= 1) && (std::abs(j-10) <= 6) && (k >= 5) && (k < 30); };
+    for (int64_t n = 0; n < label.voxCnt; n++) {
+        int64_t i,j,k;
+        label.ind2sub(n,i,j,k);
+        const bool deep = (std::abs(i-10) <= 8) && (std::abs(j-10) <= 8) && (k >= 2) && (k < 5);
+        label.data[n]   = inGyrus(i,j,k) ? WM_SUPERFICIAL : (deep ? WM_DEEP : 0);
+    }
+
+    Image<double> solution;
+    Image<float>  peaks;
+    REQUIRE(superpeaks(label, solution, peaks));
+
+    int empty = 0, wrongRange = 0;
+    for (int64_t n = 0; n < label.voxCnt; n++) {
+        int64_t i,j,k;
+        label.ind2sub(n,i,j,k);
+        const float peak[3] = {*peaks.at(i,j,k,0), *peaks.at(i,j,k,1), *peaks.at(i,j,k,2)};
+        if (inGyrus(i,j,k)) {
+            empty      += (norm(peak) == 0);
+            wrongRange += !((solution.data[n] > 0) && (solution.data[n] <= 1));
+        } else {
+            CHECK(norm(peak) == 0);
+        }
+    }
+    CHECK(empty      == 0);
+    CHECK(wrongRange == 0);
+
+    // In the middle of the gyrus, peaks point from deep white matter to the tip, even though they get much shorter
+    for (int64_t k = 5; k < 29; k++) {
+        INFO("k = ", k);
+        const float peak[3] = {*peaks.at(10,10,k,0), *peaks.at(10,10,k,1), *peaks.at(10,10,k,2)};
+        CHECK(peak[2] / norm(peak) > 0.999);
+    }
+    CHECK(*peaks.at(10,10,5,2)  > 1e-2f);
+    CHECK(*peaks.at(10,10,28,2) < 1e-7f);
+}
+
+TEST_CASE("superbias is 1 on the surface")
+{
+    // Between two spheres with the radii a and b, the solution is (1/a-1/r)/(1/a-1/b). Peaks are along the radius.
+    const double a = 6, b = 10;
+    const float  c = 13; // Center of the spheres
+    Surface sphere = makeSphere(b, 96);
+    for (int v = 0; v < sphere.nv; v++) for (int i = 0; i < 3; i++) sphere.vertices[v][i] += c;
+
+    Image<int8_t> label;
+    makeImage(label, 27, 27, 27);
+    for (int64_t n = 0; n < label.voxCnt; n++) label.data[n] = 0;
+
+    mapSurface2Image(&sphere,&label,0,NULL,NULL,ONLY_BOUNDARY);
+    for (int64_t n = 0; n < label.voxCnt; n++) {
+        float p[3];
+        label.to_xyz(n,p);
+        for (int i = 0; i < 3; i++) p[i] -= c;
+        const double r = norm(p);
+        label.data[n] = (r <= a) ? WM_DEEP : ((r < b) ? WM_SUPERFICIAL : (label.data[n] ? WM_BOUNDARY : 0));
+    }
+
+    auto meanOnSurface = [&](Image<double>& solution)->double {
+        double sum = 0;
+        for (int v = 0; v < sphere.nv; v++) sum += solution(sphere.vertices[v]);
+        return sum/sphere.nv;
+    };
+
+    Image<double> solution, solutionNoSurf;
+    Image<float>  peaks, peaksNoSurf;
+    REQUIRE(superpeaks(label, solution, peaks, &sphere));
+    REQUIRE(superpeaks(label, solutionNoSurf, peaksNoSurf));
+    CHECK(meanOnSurface(solution)       == doctest::Approx(1).epsilon(0.01));
+    CHECK(meanOnSurface(solutionNoSurf) <  0.9);
+
+    float smallest = 2, largest = 0;
+    for (int v = 0; v < sphere.nv; v++) {
+        const float val = solution(sphere.vertices[v]);
+        smallest = std::min(smallest,val);
+        largest  = std::max(largest, val);
+    }
+    CHECK(smallest > 0.95f);
+    CHECK(largest  < 1.05f);
+
+    int    wrongPeak = 0;
+    double maxError  = 0;
+    for (int64_t n = 0; n < label.voxCnt; n++) {
+        if (label.data[n] <= WM_DEEP) continue;
+        int64_t i,j,k;
+        float   p[3];
+        label.ind2sub(n,i,j,k);
+        label.to_xyz(n,p);
+        for (int d = 0; d < 3; d++) p[d] -= c;
+        const double r       = norm(p);
+        const float  peak[3] = {*peaks.at(i,j,k,0), *peaks.at(i,j,k,1), *peaks.at(i,j,k,2)};
+        if (r < 8) continue; // Deep white matter is made of voxels, so the solution is not exact next to it
+        wrongPeak += !((p[0]*peak[0] + p[1]*peak[1] + p[2]*peak[2]) / (r*norm(peak)) > 0.998);
+        if (r < b) maxError = std::max(maxError, std::fabs(solution.data[n] - (1/a-1/r)/(1/a-1/b)));
+        if (label.data[n] == WM_BOUNDARY) CHECK(solution.data[n] >= 1);
+    }
+    CHECK(wrongPeak == 0);
+    CHECK(maxError  <  0.06);
+}
+
+TEST_CASE("superpeaks are extended to gray matter")
+{
+    const float c = 15; // Center of the spheres
+    const float b = 8;  // Radius of white matter
+
+    Surface wm = makeSphere(b, 48);
+    for (int v = 0; v < wm.nv; v++) for (int i = 0; i < 3; i++) wm.vertices[v][i] += c;
+
+    // There is no cortex below z = -4
+    std::vector<int> cortex;
+    for (int v = 0; v < wm.nv; v++) cortex.push_back(wm.vertices[v][2] > c-4);
+    SurfaceField cortexLabels = wm.makeVertField("cortex", cortex);
+
+    Image<int8_t> wmLabel;
+    Image<float>  wmPeaks;
+    makeImage(wmLabel, 31, 31, 31);
+    const int64_t peakDims[4]   = {31,31,31,3};
+    const float   peakPixDims[4] = {1,1,1,1};
+    wmPeaks.create(4, peakDims, peakPixDims, wmLabel.ijk2xyz, true);
+
+    auto radius = [&](int64_t n, float* p)->float {
+        wmLabel.to_xyz(n,p);
+        for (int i = 0; i < 3; i++) p[i] -= c;
+        return norm(p);
+    };
+
+    // Peaks are along z in white matter, and their length is 0.1
+    for (int64_t n = 0; n < wmLabel.voxCnt; n++) {
+        float p[3];
+        const float r = radius(n,p);
+        int64_t i,j,k;
+        wmLabel.ind2sub(n,i,j,k);
+        wmLabel.data[n] = (r <= 4) ? WM_DEEP : ((r < b) ? WM_SUPERFICIAL : 0);
+        for (int d = 0; d < 3; d++) *wmPeaks.at(i,j,k,d) = ((d == 2) && (r < b+2)) ? 0.1f : 0.0f;
+        if (wmLabel.data[n] == 0) for (int d = 0; d < 3; d++) *wmPeaks.at(i,j,k,d) = 0.0f;
+    }
+
+    Surface pial(wm);
+
+    SUBCASE("between two spheres, peaks are along the radius")
+    {
+        const float thickness = 3;
+        for (int v = 0; v < wm.nv; v++) for (int i = 0; i < 3; i++) pial.vertices[v][i] = c + (wm.vertices[v][i]-c)*(b+thickness)/b;
+
+        Image<int8_t> label(wmLabel);
+        Image<float>  peaks(wmPeaks);
+        REQUIRE(extendSuperpeaksToGM(label, &peaks, wm, pial, cortexLabels));
+
+        int missing = 0, extra = 0, changed = 0, longPeak = 0, gmCount = 0;
+        double worst = 1, sum = 0;
+        for (int64_t n = 0; n < label.voxCnt; n++) {
+            float p[3];
+            const float r = radius(n,p);
+            int64_t i,j,k;
+            label.ind2sub(n,i,j,k);
+            const float peak[3] = {*peaks.at(i,j,k,0), *peaks.at(i,j,k,1), *peaks.at(i,j,k,2)};
+            if (wmLabel.data[n] != 0) {
+                changed += (label.data[n] != wmLabel.data[n]) || (peak[0] != 0) || (peak[1] != 0) || (peak[2] != 0.1f);
+                continue;
+            }
+            const bool isGM = (label.data[n] == WM_CORTICAL_GM);
+            gmCount += isGM;
+            if ((r > b+0.1f) && (r < b+thickness-0.1f) && (p[2]/r > -0.35f)) missing += !isGM;
+            if ((r > b+thickness+0.87f) || (p[2]/r < -0.7f))                 extra   +=  isGM;
+            if (isGM) {
+                const double cosine = (p[0]*peak[0] + p[1]*peak[1] + p[2]*peak[2]) / (r*norm(peak));
+                worst      = std::min(worst,cosine);
+                sum       += cosine;
+                longPeak  += (norm(peak) > 0.1001f);
+            } else {
+                changed += (label.data[n] != 0) || (norm(peak) != 0);
+            }
+        }
+        CHECK(gmCount   >  1000);
+        CHECK(missing   == 0);
+        CHECK(extra     == 0);
+        CHECK(changed   == 0);
+        CHECK(worst       > 0.98);  // Voxels that are partly outside are not exact
+        CHECK(sum/gmCount > 0.999);
+        CHECK(longPeak  == 0);
+
+        // Labels are the same without the peaks
+        Image<int8_t> labelOnly(wmLabel);
+        REQUIRE(extendSuperpeaksToGM(labelOnly, NULL, wm, pial, cortexLabels));
+        int different = 0;
+        for (int64_t n = 0; n < label.voxCnt; n++) different += (label.data[n] != labelOnly.data[n]);
+        CHECK(different == 0);
+    }
+
+    SUBCASE("peaks are along the lines between the matching vertices, which can be oblique")
+    {
+        for (int v = 0; v < wm.nv; v++) pial.vertices[v][0] += 3;
+
+        Image<int8_t> label(wmLabel);
+        Image<float>  peaks(wmPeaks);
+        REQUIRE(extendSuperpeaksToGM(label, &peaks, wm, pial, cortexLabels));
+
+        int gmCount = 0, wrongPeak = 0;
+        for (int64_t n = 0; n < label.voxCnt; n++) {
+            if (label.data[n] != WM_CORTICAL_GM) continue;
+            int64_t i,j,k;
+            label.ind2sub(n,i,j,k);
+            gmCount++;
+            wrongPeak += !((*peaks.at(i,j,k,0) > 0) && (std::fabs(*peaks.at(i,j,k,1)) < 1e-6f) && (std::fabs(*peaks.at(i,j,k,2)) < 1e-6f));
+        }
+        CHECK(gmCount   >  300);
+        CHECK(wrongPeak == 0);
+    }
+
+    SUBCASE("surfaces outside the image, and surfaces that do not match")
+    {
+        for (int v = 0; v < wm.nv; v++) for (int i = 0; i < 3; i++) pial.vertices[v][i] = c + (wm.vertices[v][i]-c)*3;
+
+        Image<int8_t> label(wmLabel);
+        Image<float>  peaks(wmPeaks);
+        CHECK(extendSuperpeaksToGM(label, &peaks, wm, pial, cortexLabels));
+
+        Surface other = makeSphere(b+3, 32);
+        Image<int8_t> sameLabel(wmLabel);
+        CHECK_FALSE(extendSuperpeaksToGM(sameLabel, &peaks, wm, other, cortexLabels));
+        int changed = 0;
+        for (int64_t n = 0; n < sameLabel.voxCnt; n++) changed += (sameLabel.data[n] != wmLabel.data[n]);
+        CHECK(changed == 0);
+    }
+
+    wm.clearField(cortexLabels);
+}
+
+TEST_CASE("Laplace's equation is solved")
+{
+    // A line between 0 and 1, a piece without any boundary values, and a single voxel
+    Image<double> problem, solution;
+    makeImage(problem, 11, 5, 5);
+    for (int64_t n = 0; n < problem.numel; n++) problem.data[n] = FDM_EXTERIOR;
+    for (int64_t i = 1; i < 10; i++) *problem.at(i,0,0) = FDM_INTERIOR;
+    *problem.at(0,0,0)  = 0;
+    *problem.at(10,0,0) = 1;
+    *problem.at(3,4,4)  = FDM_INTERIOR;
+    *problem.at(4,4,4)  = FDM_INTERIOR;
+    *problem.at(8,4,4)  = FDM_INTERIOR;
+
+    REQUIRE(FDMsolveLaplacianWithDirichletBC(problem, solution));
+    for (int64_t i = 0; i < 11; i++) CHECK(*solution.at(i,0,0) == doctest::Approx(0.1*i).epsilon(1e-10));
+    CHECK(*solution.at(3,4,4) == 0);
+    CHECK(*solution.at(4,4,4) == 0);
+    CHECK(*solution.at(8,4,4) == 0);
+    CHECK(std::isnan(*solution.at(5,2,2)));
+}
+
+TEST_CASE("Laplace's equation is solved with a boundary between the voxel centers")
+{
+    // Solution is 0 at x=0.3, and 1 at x=10
+    Image<double> problem, solution;
+    Image<float>  dist;
+    makeImage(problem, 11, 3, 3);
+    makeImage(dist,    11, 3, 3);
+    for (int64_t n = 0; n < problem.numel; n++) {
+        problem.data[n] = FDM_EXTERIOR;
+        dist.data[n]    = NAN;
+    }
+    for (int64_t i = 1; i < 10; i++) *problem.at(i,1,1) = FDM_INTERIOR;
+    *problem.at(0,1,1)  = 0;
+    *problem.at(10,1,1) = 1;
+    *dist.at(0,1,1)     = 0.3f;
+    *dist.at(1,1,1)     = 0.7f;
+
+    REQUIRE(FDMsolveLaplacianWithDirichletBC(problem, solution, &dist));
+    for (int64_t i = 1; i < 11; i++) CHECK(*solution.at(i,1,1) == doctest::Approx((i-0.3)/9.7).epsilon(1e-6));
+}
+
 TEST_CASE("white matter labels do not depend on the number of threads")
 {
     Surface box = surfMakeBox({-10,10,-10,10,-5,5});

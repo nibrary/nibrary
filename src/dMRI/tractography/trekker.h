@@ -98,12 +98,14 @@ public:
     void        probeQuality(int         probeQuality);
     void        probeQuality(std::string paramStr);
 
-    // Superpeaks mask image
-    void        superpeaksMask(std::string mask_fname);
-
-    // Superpeaks
+    // Superpeaks. They are only used where the superbias image is not NAN.
     void        superpeaks(std::string peaks_fname);
     void        superbias(std::string bias_fname);
+
+    // Makes a parameter change with the superbias. atCortex is used where superbias is 1, and atDeepWM where it is 0.
+    // Names are the same as the functions above, e.g., minDataSupport. Where superbias is NAN, the ordinary value of the parameter is used.
+    // Returns false if the parameter can't change.
+    bool        superParam(std::string name, float atCortex, float atDeepWM);
 
     // Output options
     void        saveSeedIndex (bool q);

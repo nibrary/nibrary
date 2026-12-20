@@ -1,4 +1,5 @@
 #include "helpers.h"
+#include <map>
 
 using namespace NIBR;
 using doctest::Approx;
@@ -99,6 +100,43 @@ TEST_CASE("surfGlueBoundaries makes a closed surface")
     Surface glued = surfGlueBoundaries(top, bottom);
     CHECK(glued.isClosed());
     CHECK(areaOf(glued) == Approx(28).epsilon(0.02));
+}
+
+// Number of edges that are used in the same direction by two faces, which means that the faces have different sides outside
+static int wrongEdges(const Surface& s)
+{
+    std::map<std::pair<int,int>,int> edges;
+    for (int n = 0; n < s.nf; n++)
+        for (int i = 0; i < 3; i++) edges[{s.faces[n][i], s.faces[n][(i+1)%3]}]++;
+    int wrong = 0;
+    for (const auto& e : edges) wrong += (e.second > 1);
+    return wrong;
+}
+
+TEST_CASE("surfGlueBoundaries doesn't flip the new faces")
+{
+    const float point[3] = {0,0,0}, normal[3] = {0,0,1};
+    auto [top, bottom] = splitWithPlane(makeBox(), point, normal);
+    for (int n = 0; n < top.nv; n++) top.vertices[n][2] += 0.5f;
+    REQUIRE(wrongEdges(top)    == 0);
+    REQUIRE(wrongEdges(bottom) == 0);
+
+    // Each edge of a face can be at the boundary, so the same faces are written in three different ways
+    auto rotateFaces = [](Surface& s) {
+        for (int n = 0; n < s.nf; n++) std::rotate(s.faces[n], s.faces[n]+1, s.faces[n]+3);
+    };
+
+    for (int i = 0; i < 3; i++) {
+        for (int j = 0; j < 3; j++) {
+            INFO("rotations ", i, " and ", j);
+            Surface glued = surfGlueBoundaries(top, bottom);
+            CHECK(wrongEdges(glued)    == 0);
+            CHECK(surfCalcAreasOfHoles(glued).empty());
+            CHECK(volumeOf(glued)      == Approx(volumeOf(makeBox()) * 1.25).epsilon(0.02)); // The sign shows which side is outside
+            rotateFaces(bottom);
+        }
+        rotateFaces(top);
+    }
 }
 
 TEST_CASE("surfFixNormals")

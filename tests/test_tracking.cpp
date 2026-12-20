@@ -69,6 +69,77 @@ TEST_CASE("streamlines follow the FOD")
     }
 }
 
+TEST_CASE("parameters change with the superbias where it is not NAN")
+{
+    TempDir dir;
+    writeFOD(dir / "fod.nii.gz");
+
+    // Superbias is 1 where x is smaller than 13.5, and then 0 until x is 16.5. It is NAN elsewhere.
+    Image<float> bias, peaks;
+    makeImage(bias,  20, 10, 10);
+    makeImage(peaks, 20, 10, 10, 3);
+    for (int64_t k = 0; k < 10; k++) for (int64_t j = 0; j < 10; j++) for (int64_t i = 0; i < 20; i++) {
+        *bias.at(i,j,k)    = (i < 14) ? 1 : ((i < 17) ? 0 : NAN);
+        *peaks.at(i,j,k,0) = 1;
+    }
+    REQUIRE(bias.write (dir / "bias.nii.gz"));
+    REQUIRE(peaks.write(dir / "peaks.nii.gz"));
+
+    auto maxX = [&](float atDeepWM)->float {
+        Trekker trekker("ptt");
+        trekker.superpeaks    (dir / "peaks.nii.gz");
+        trekker.superbias     (dir / "bias.nii.gz");
+        REQUIRE(trekker.superParam("minDataSupport", 0.1f, atDeepWM));
+        REQUIRE_FALSE(trekker.superParam("samplingQuality", 1, 2));
+        Tractogram t = track(dir / "fod.nii.gz", 20);
+        REQUIRE(t.size() > 10);
+        float out = 0;
+        for (auto& s : t) for (auto& p : s) out = std::max(out, p[0]);
+        TRACKER::params_ptt.clear();
+        return out;
+    };
+
+    // Voxels that are NAN are not used for interpolation
+    Params_PTT params;
+    params.img_bias = new Image<float>(dir / "bias.nii.gz");
+    params.img_bias->setKeepNaN(true);
+    REQUIRE(params.img_bias->read());
+    auto superbias = [&](float x)->float { float p[3] = {x,5,5}; return params.getSuperbias(p); };
+    CHECK(superbias(13)    == 1);
+    CHECK(superbias(13.5f) == Approx(0.5));
+    CHECK(superbias(16.4f) == 0);
+    CHECK(std::isnan(superbias(16.6f)));
+    CHECK(superbias(-0.4f) == 1);
+    CHECK(std::isnan(superbias(-0.6f)));
+
+    CHECK(maxX(0.1f) > 17);     // Streamlines enter the part where superbias is NAN
+    CHECK(maxX(100)  < 14.5f);  // Streamlines stop where the superbias is small
+}
+
+TEST_CASE("very short superpeaks are used")
+{
+    TempDir dir;
+    writeFOD(dir / "fod.nii.gz");
+
+    Image<float> bias, peaks;
+    makeImage(bias,  20, 10, 10);
+    makeImage(peaks, 20, 10, 10, 3);
+    for (int64_t n = 0; n < bias.numel; n++) bias.data[n] = 1;
+    REQUIRE(bias.write(dir / "bias.nii.gz"));
+
+    // Peaks are very short within thin gyri
+    for (int64_t n = 0; n < peaks.numel; n++) peaks.data[n] = (n < peaks.voxCnt) ? 1e-10f : 0;
+    REQUIRE(peaks.write(dir / "peaks.nii.gz"));
+
+    Trekker trekker("ptt");
+    trekker.superpeaks(dir / "peaks.nii.gz");
+    trekker.superbias (dir / "bias.nii.gz");
+    trekker.idleTimeLimit(1);
+    Tractogram t = track(dir / "fod.nii.gz", 20);
+    CHECK(t.size() > 10);
+    TRACKER::params_ptt.clear();
+}
+
 TEST_CASE("memory: seed index field")
 {
     TempDir dir;

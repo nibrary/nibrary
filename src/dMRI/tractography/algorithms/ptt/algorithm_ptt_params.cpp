@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cmath>
 #include "../../tracker/tracker.h"
 #include "algorithm_ptt_params.h"
 #include "math/disc.h"
@@ -45,30 +47,6 @@ bool Params_PTT::update() {
 		
 	}
 
-	if ( (img_peaks_mask==NULL) || ((img_peaks_mask!=NULL) && (img_peaks_mask->filePath != img_peaks_mask_path)) ) {
-		
-		delete_img(img_peaks_mask);
-
-		if (img_peaks_mask_path != "") {
-			
-			disp(MSG_INFO, "Reading superpeaks mask image");
-			img_peaks_mask = new Image<bool>(img_peaks_mask_path);
-
-			if(!img_peaks_mask->read()) {
-				disp(MSG_ERROR, "Can't read superpeaks mask image");
-				return false;		
-			}
-
-			if (img_peaks_mask->numberOfDimensions != 3) {
-				disp(MSG_ERROR, "Superpeaks mask has to be a 3D image");
-				return false;		
-			}
-
-			img_peaks_mask->setInterpolationMethod(NEAREST);
-		}
-
-	}
-
 	if ( (img_bias==NULL) || ((img_bias!=NULL) && (img_bias->filePath != img_bias_path)) ) {		
 
 		delete_img(img_bias);
@@ -77,6 +55,7 @@ bool Params_PTT::update() {
 			
 			disp(MSG_INFO, "Reading superbias image");
 			img_bias = new Image<float>(img_bias_path);
+			img_bias->setKeepNaN(true);
 
 			if(!img_bias->read()) {
 				disp(MSG_ERROR, "Can't read superbias image");
@@ -98,11 +77,6 @@ bool Params_PTT::update() {
 		delete_img(img_peaks);
 
 		if (img_peaks_path != "") {
-
-			if (img_peaks_mask == NULL) {
-				disp(MSG_ERROR, "Tracking with superpeaks requires a superpeaks mask image");
-				return false;
-			}
 
 			if (img_bias == NULL) {
 				disp(MSG_ERROR, "Missing superbias image");
@@ -145,6 +119,13 @@ bool Params_PTT::update() {
 	if(!update_param_img(probeCount_img,				probeCount_img_path,				"probeCount", 					toRefresh)) return false;
 	if(!update_param_img(probeRadius_img,				probeRadius_img_path,				"probeRadius", 					toRefresh)) return false;
 
+	if (!superParams.empty() && (img_bias == NULL)) {
+		disp(MSG_ERROR, "Parameters that change with the superbias require a superbias image");
+		return false;
+	}
+
+	for (const auto& param : superParams) toRefresh.insert(param.first);
+
 	setDefaults();
 
 	pttIsReady = true;
@@ -153,9 +134,50 @@ bool Params_PTT::update() {
 
 }
 
+float Params_PTT::getSuperbias(float* p) {
+
+	float   ijk[3];
+	int64_t nearest[3];
+	img_bias->to_ijk(p,ijk);
+	img_bias->to_ijk(p,nearest);
+
+	if (!img_bias->isInside(nearest) || !std::isfinite((*img_bias)(nearest[0],nearest[1],nearest[2]))) return NAN;
+
+	float sum       = 0;
+	float weightSum = 0;
+
+	for (int n = 0; n < 8; n++) {
+
+		int64_t corner[3];
+		float   weight = 1;
+
+		for (int d = 0; d < 3; d++) {
+			const int64_t low  = std::floor(ijk[d]);
+			const float   frac = ijk[d] - low;
+			const bool    high = (n >> d) & 1;
+			corner[d] = low + high;
+			weight   *= high ? frac : (1.0f - frac);
+		}
+
+		if ((weight <= 0) || !img_bias->isInside(corner)) continue;
+
+		const float val = (*img_bias)(corner[0],corner[1],corner[2]);
+		if (!std::isfinite(val)) continue;
+
+		sum       += weight*val;
+		weightSum += weight;
+
+	}
+
+	return (weightSum > 0) ? std::clamp(sum/weightSum, 0.0f, 1.0f) : NAN;
+
+}
+
 void Params_PTT::clear() {
 
 	pttIsReady = false;
+
+	superParams.clear();
 
 	// FOD internal
 	fodSphere.clear();
@@ -198,7 +220,6 @@ void Params_PTT::clear() {
 	probeQuality_global       	= NAN;	
 
 	// Parameter images
-	img_peaks_mask_path                = "";
 	outputStep_img_path                = "";
 	stepSize_img_path                  = "";
 	minRadiusOfCurvature_img_path      = "";
@@ -229,7 +250,6 @@ void Params_PTT::clear() {
 		img_FOD = NULL;
 	}
 
-	delete_img(img_peaks_mask);
 
 	delete_img(outputStep_img);
 	delete_img(stepSize_img);
@@ -288,8 +308,11 @@ void Params_PTT::setDefaults() {
 	if (probeCount_global<1)   probeCount_global = NAN;
 	if (probeRadius_global<0)  probeRadius_global= NAN;
 
+	const bool probeRadiusChanges = (probeRadius_img != NULL) || (superParams.count("probeRadius") > 0);
+	const bool probeCountChanges  = (probeCount_img  != NULL) || (superParams.count("probeCount")  > 0);
+
 	// When only an image is given for probeRadius, the radius is 0 where the image is NAN
-	if ((probeRadius_img != NULL) && isnan(probeRadius_global)) probeRadius_global = 0.0f;
+	if (probeRadiusChanges && isnan(probeRadius_global)) probeRadius_global = 0.0f;
 
 	if (isnan(probeCount_global) && isnan(probeRadius_global)) {
 		probeCount_global  = DEFAULT_PTT_PROBECOUNT;
@@ -304,7 +327,7 @@ void Params_PTT::setDefaults() {
 		probeRadius_global=0.0f;
 	} else {
 		if (probeRadius_global==0.0f) {
-			if (probeRadius_img == NULL) probeCount_global=1.0f; // Otherwise probeCount is needed where the image is used
+			if (!probeRadiusChanges) probeCount_global=1.0f; // Otherwise probeCount is needed where probeRadius is not 0
 		} else {
 			if (probeRadius_global>minRadiusOfCurvature_global) {
 				probeRadius_global = minRadiusOfCurvature_global;
@@ -312,8 +335,8 @@ void Params_PTT::setDefaults() {
 		}
 	}
 
-	if ((probeRadius_img == NULL) && (probeRadius_global == 0.0f)) toRefresh.erase("probeCount"); // Don't refresh probeCount
-	if ((probeCount_img  == NULL) && (probeCount_global  == 1.0f)) toRefresh.erase("probeRadius"); // Don't refresh probeRadius
+	if (!probeRadiusChanges && (probeRadius_global == 0.0f)) toRefresh.erase("probeCount"); // Don't refresh probeCount
+	if (!probeCountChanges  && (probeCount_global  == 1.0f)) toRefresh.erase("probeRadius"); // Don't refresh probeRadius
 
 	// Handle samplingQuality
 	if (samplingQuality<=0.0) samplingQuality = DEFAULT_PTT_SAMPLINGQUALITY;
@@ -324,13 +347,21 @@ void Params_PTT::setDefaults() {
 
 	float maxMaxCurvature = maxCurvature_global;
 
-	if (minRadiusOfCurvature_img != NULL) {
+	const auto superRadius = superParams.find("minRadiusOfCurvature");
+
+	if ((minRadiusOfCurvature_img != NULL) || (superRadius != superParams.end())) {
 
 		const auto& img = minRadiusOfCurvature_img;
 
 		float minMinRadiusOfCurvature = minRadiusOfCurvature_global;
 
-		for (int n = 0; n < img->numel; n++) {
+		if (superRadius != superParams.end()) {
+			for (const float val : {superRadius->second.first, superRadius->second.second}) {
+				if ((val > 0) && (val < minMinRadiusOfCurvature)) minMinRadiusOfCurvature = val;
+			}
+		}
+
+		for (int n = 0; (img != NULL) && (n < img->numel); n++) {
 			if ((img->data[n] > 0) && (img->data[n] < minMinRadiusOfCurvature))
 				minMinRadiusOfCurvature = img->data[n];
 		}
@@ -466,6 +497,10 @@ void Params_PTT::print() {
 	dispParam("probeRadius          : ", probeRadius_img, 		probeRadius_global, 	4);
 	dispParam("probeCount           : ", probeCount_img, 		probeCount_global, 		0);
 	dispParam("probeQuality         : ", probeQuality_img, 		probeQuality_global, 	0);
+
+	for (const auto& param : superParams) {
+		std::cout << "superbias            : " << param.first << " is between " << param.second.first << " (cortex) and " << param.second.second << " (next to deep white matter)" << std::endl;
+	}
 
 	if (NIBR::VERBOSE()==VERBOSE_DEBUG) {
 		img_FOD->printInfo();

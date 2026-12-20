@@ -93,17 +93,18 @@ float PTF::calcLocalDataSupport(float* _p, float* _dir) {
 
     float fodSupport = TRACKER::params_ptt.img_FOD->getFODamp(_p,_dir);
 
-    if ((TRACKER::params_ptt.img_peaks != NULL) && ((*TRACKER::params_ptt.img_peaks_mask)(_p)>0)) {
+    // Superpeaks are not used where the superbias is NAN
+    const float bias = (TRACKER::params_ptt.img_peaks != NULL) ? TRACKER::params_ptt.getSuperbias(_p) : NAN;
 
-        float bias = (*TRACKER::params_ptt.img_bias)(_p);
+    if (!std::isnan(bias)) {
 
         float peak[3];
         (*TRACKER::params_ptt.img_peaks)(_p,peak);
 
         // Only the direction of the peak is used, since its length depends on the thickness of the superficial white matter
-        // Peaks with practically no length do not have a meaningful direction
+        // Peaks within thin gyri can be very short, but their directions are still correct
         float peakSupport = 0.0f;
-        if (norm(peak) > EPS6) {
+        if (norm(peak) >= FLT_MIN) {
             normalize(peak);
             peakSupport = std::fabs(dot(peak,_dir));
         }

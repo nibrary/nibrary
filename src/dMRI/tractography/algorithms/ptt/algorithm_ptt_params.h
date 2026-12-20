@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include "base/nibr.h"
 #include "dMRI/imageTypes/fod_image.h"
 #include <limits>
@@ -42,6 +43,10 @@ public:
 	void needsUpdate() {pttIsReady = false;}
 	void clear();
 	bool update();
+
+	// Returns the superbias at p, which is between 0 and 1. Returns NAN if the voxel that p is in, is NAN, or if p is outside the image.
+	// Values are linearly interpolated using only the voxels that are not NAN.
+	float getSuperbias(float* p);
 	void print();
 
 	// FOD options in Trekker
@@ -97,15 +102,15 @@ public:
 
 	// Superpeak options
 	std::string           	    img_peaks_path{""};
-	std::string           	    img_bias_path{""};
+	std::string           	    img_bias_path{""};    // Superbias is between 0 and 1. Superpeaks are only used where it is not NAN.
 
-	// Superpeaks mask. Superpeaks are used only inside this mask.
-	std::string           	    img_peaks_mask_path{""};
+	// Parameters that change with the superbias. The first value is used where the superbias is 1, i.e., at the cortex,
+	// and the second value is used where it is 0, i.e., next to deep white matter. Names are the same as those in toRefresh.
+	std::map<std::string, std::pair<float,float>> superParams;
 
 
 	// Derived parameters
 	FOD_Image*           	 	img_FOD{NULL};
-	Image<bool>*    	 	    img_peaks_mask{NULL};
 
 	Image<float>*      	 	    outputStep_img{NULL};
 	Image<float>*      	 	    stepSize_img{NULL};
@@ -178,10 +183,18 @@ bool update_param_img(Image<T>*& img, std::string img_path, std::string name, st
 			disp(MSG_INFO, "Reading %s image", name.c_str());
 
 			img = new Image<T>(img_path);
+			img->setKeepNaN(true);
 
 			if(!img->read()) {
 				disp(MSG_ERROR, "Can't read image %s",img_path.c_str());
 				return false;		
+			}
+
+			// Infinite values don't work for tracking. They are handled like NAN.
+			if constexpr (std::is_floating_point<T>::value) {
+				for (int64_t n = 0; n < img->numel; n++) {
+					if (!std::isfinite(img->data[n])) img->data[n] = std::numeric_limits<T>::quiet_NaN();
+				}
 			}
 
 			if (img->numberOfDimensions != 3) {

@@ -1,3 +1,4 @@
+#include <set>
 #include "trekker.h"
 // #include "algorithms/ptt/algorithm_ptt_params.h"
 #include "io/tractogramWriter.h"
@@ -396,18 +397,6 @@ void Trekker::ignoreWeakLinks(double weakLinkThresh) {
     }
 }
 
-void Trekker::superpeaksMask(std::string mask_fname) {
-    switch (TRACKER::algorithm) {
-        case PTT:
-            TRACKER::params_ptt.img_peaks_mask_path = mask_fname;
-            TRACKER::params_ptt.needsUpdate();
-            break;
-
-        default:
-            break;
-    }
-}
-
 void Trekker::saveSeedIndex(bool q) {
     TRACKER::saveSeedIndex = q;
 }
@@ -710,6 +699,30 @@ void Trekker::superbias(std::string bias_fname) {
 
         default:
             break;
+    }
+}
+
+bool Trekker::superParam(std::string name, float atCortex, float atDeepWM) {
+
+    static const std::set<std::string> names = {"outputStep","stepSize","minRadiusOfCurvature","minDataSupport","dataSupportExponent","maxEstInterval",
+                                                "initMaxEstTrials","propMaxEstTrials","triesPerRejectionSampling","probeLength","probeRadius","probeCount","probeQuality"};
+
+    if (name == "writeStepSize")      name = "outputStep";
+    if (name == "maxSamplingPerStep") name = "triesPerRejectionSampling";
+
+    if (names.count(name) == 0) {
+        disp(MSG_ERROR, "Parameter can't change with the superbias: %s", name.c_str());
+        return false;
+    }
+
+    switch (TRACKER::algorithm) {
+        case PTT:
+            TRACKER::params_ptt.superParams[name] = std::make_pair(atCortex, atDeepWM);
+            TRACKER::params_ptt.needsUpdate();
+            return true;
+
+        default:
+            return false;
     }
 }
 

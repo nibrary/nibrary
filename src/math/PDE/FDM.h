@@ -16,6 +16,9 @@ namespace NIBR
 // The FDM_EXTERIOR values in the problem mark the region where the problem is not going to be solved, and the output solution value will be NAN.
 // The FDM_INTERIOR values in the problem mark the region where the problem will be solved, and the output will be proved in the solution.
 // The values in the problem, that are neither FDM_EXTERIOR nor FDM_INTERIOR, are the Dirichlet BC, and the successful solution will return the same values in the output.
-bool FDMsolveLaplacianWithDirichletBC(Image<double>& problem, Image<double>& solution);
+//
+// Dirichlet BC are at the centers of the voxels, unless the optional distToBoundary is provided. It has the distances between the voxel centers and
+// the actual boundary, e.g., a surface that passes between the voxel centers. It should be NAN for the voxels, where the boundary is at the voxel center.
+bool FDMsolveLaplacianWithDirichletBC(Image<double>& problem, Image<double>& solution, Image<float>* distToBoundary = NULL);
 
 }

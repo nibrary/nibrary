@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <cmath>
 #include "../../tracker/tracker.h"
 #include "math/disc.h"
 #include "algorithm_ptt.h"
@@ -170,54 +172,72 @@ void TrackWith_PTT::fetchParams(float *p) {
 
 	// Returns the image value at p. The global value is used where the image is NAN, which includes outside of the image.
 	// It is also used in place of values that don't work for tracking, e.g. a step size of 0.
-	auto getVal = [&](auto* img, auto globalVal, bool zeroIsValid, int minVal) {
-		auto val = (*img)(p);
-		return ((val >= minVal) && (zeroIsValid || (val > 0))) ? val : decltype(val)(globalVal);
+	// Parameters that have two values change with the superbias. Superbias is NAN where they are not used.
+	auto& superParams = TRACKER::params_ptt.superParams;
+	const float superWeight = superParams.empty() ? NAN : TRACKER::params_ptt.getSuperbias(p);
+
+	auto getVal = [&](const std::string& name, auto* img, auto globalVal, bool zeroIsValid, int minVal) {
+
+		typedef decltype(globalVal) T;
+
+		auto super = superParams.find(name);
+
+		float val = NAN;
+		if (super != superParams.end()) {
+			if (!std::isnan(superWeight)) {
+				val = super->second.second + (super->second.first - super->second.second) * superWeight;
+				if (std::is_integral<T>::value || (name == "probeCount") || (name == "probeQuality")) val = std::round(val);
+			}
+		} else {
+			val = float((*img)(p));
+		}
+
+		return ((val >= minVal) && (zeroIsValid || (val > 0))) ? T(val) : globalVal;
 	};
 
-	for (auto s : TRACKER::params_ptt.toRefresh) {
+	for (const auto& s : TRACKER::params_ptt.toRefresh) {
 
 		if (s == "outputStep") {
-			outputStep = getVal(TRACKER::params_ptt.outputStep_img, TRACKER::params_ptt.outputStep_global, false, 0);
+			outputStep = getVal(s, TRACKER::params_ptt.outputStep_img, TRACKER::params_ptt.outputStep_global, false, 0);
 		}
 		else if (s == "stepSize") {
-			stepSize   = getVal(TRACKER::params_ptt.stepSize_img, TRACKER::params_ptt.stepSize_global, false, 0);
+			stepSize   = getVal(s, TRACKER::params_ptt.stepSize_img, TRACKER::params_ptt.stepSize_global, false, 0);
 		}
 		else if (s == "minRadiusOfCurvature") {
-			minRadiusOfCurvature = getVal(TRACKER::params_ptt.minRadiusOfCurvature_img, TRACKER::params_ptt.minRadiusOfCurvature_global, false, 0);
+			minRadiusOfCurvature = getVal(s, TRACKER::params_ptt.minRadiusOfCurvature_img, TRACKER::params_ptt.minRadiusOfCurvature_global, false, 0);
 			maxCurvature = 1.0f / minRadiusOfCurvature;
 			if (maxCurvature < 1e-4) maxCurvature = 1e-4;
 			setCDF();
 		}
 		else if (s == "minDataSupport") {
-			minDataSupport = getVal(TRACKER::params_ptt.minDataSupport_img, TRACKER::params_ptt.minDataSupport_global, true, 0);
+			minDataSupport = getVal(s, TRACKER::params_ptt.minDataSupport_img, TRACKER::params_ptt.minDataSupport_global, true, 0);
 		}
 		else if (s == "dataSupportExponent") {
-			dataSupportExponent = getVal(TRACKER::params_ptt.dataSupportExponent_img, TRACKER::params_ptt.dataSupportExponent_global, true, 0);
+			dataSupportExponent = getVal(s, TRACKER::params_ptt.dataSupportExponent_img, TRACKER::params_ptt.dataSupportExponent_global, true, 0);
 		}
 		else if (s == "maxEstInterval") {
-			maxEstInterval = getVal(TRACKER::params_ptt.maxEstInterval_img, TRACKER::params_ptt.maxEstInterval_global, false, 1);
+			maxEstInterval = getVal(s, TRACKER::params_ptt.maxEstInterval_img, TRACKER::params_ptt.maxEstInterval_global, false, 1);
 		}
 		else if (s == "initMaxEstTrials") {
-			initMaxEstTrials = getVal(TRACKER::params_ptt.initMaxEstTrials_img, TRACKER::params_ptt.initMaxEstTrials_global, false, 1);
+			initMaxEstTrials = getVal(s, TRACKER::params_ptt.initMaxEstTrials_img, TRACKER::params_ptt.initMaxEstTrials_global, false, 1);
 		}
 		else if (s == "propMaxEstTrials") {
-			propMaxEstTrials = getVal(TRACKER::params_ptt.propMaxEstTrials_img, TRACKER::params_ptt.propMaxEstTrials_global, false, 1);
+			propMaxEstTrials = getVal(s, TRACKER::params_ptt.propMaxEstTrials_img, TRACKER::params_ptt.propMaxEstTrials_global, false, 1);
 		}
 		else if (s == "triesPerRejectionSampling") {
-			triesPerRejectionSampling = getVal(TRACKER::params_ptt.triesPerRejectionSampling_img, TRACKER::params_ptt.triesPerRejectionSampling_global, false, 1);
+			triesPerRejectionSampling = getVal(s, TRACKER::params_ptt.triesPerRejectionSampling_img, TRACKER::params_ptt.triesPerRejectionSampling_global, false, 1);
 		}
 		else if (s == "probeLength") {
-			probeLength  = getVal(TRACKER::params_ptt.probeLength_img, TRACKER::params_ptt.probeLength_global, false, 0);
+			probeLength  = getVal(s, TRACKER::params_ptt.probeLength_img, TRACKER::params_ptt.probeLength_global, false, 0);
 		}
 		else if (s == "probeQuality") {
-			probeQuality = getVal(TRACKER::params_ptt.probeQuality_img, TRACKER::params_ptt.probeQuality_global, false, 2);
+			probeQuality = getVal(s, TRACKER::params_ptt.probeQuality_img, TRACKER::params_ptt.probeQuality_global, false, 2);
 		}
 		else if (s == "probeCount") {
-			probeCount 	 = getVal(TRACKER::params_ptt.probeCount_img, TRACKER::params_ptt.probeCount_global, false, 1);
+			probeCount 	 = getVal(s, TRACKER::params_ptt.probeCount_img, TRACKER::params_ptt.probeCount_global, false, 1);
 		}
 		else if (s == "probeRadius") {
-			probeRadius  = getVal(TRACKER::params_ptt.probeRadius_img, TRACKER::params_ptt.probeRadius_global, true, 0);
+			probeRadius  = getVal(s, TRACKER::params_ptt.probeRadius_img, TRACKER::params_ptt.probeRadius_global, true, 0);
 		}
 
 	}

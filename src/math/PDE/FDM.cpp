@@ -8,7 +8,7 @@
 using namespace NIBR;
 
 
-bool NIBR::FDMsolveLaplacianWithDirichletBC(Image<double>& problem, Image<double>& solution) {
+bool NIBR::FDMsolveLaplacianWithDirichletBC(Image<double>& problem, Image<double>& solution, Image<float>* distToBoundary) {
 
     typedef Eigen::SparseMatrix<double> SpMat;
     typedef Eigen::Triplet<double>      Triplet;
@@ -68,16 +68,23 @@ bool NIBR::FDMsolveLaplacianWithDirichletBC(Image<double>& problem, Image<double
                             } else if (neighborVal != FDM_EXTERIOR) {
                                 // Dirichlet boundary condition
                                 // neighborVal is the known value at the boundary
-                                b[row] += neighborVal;
-                                neighborCount++;
+                                // When the boundary is between the voxel centers, the neighbor is closer, so it has a larger weight
+                                double weight = 1.0;
+                                if (distToBoundary != NULL) {
+                                    const double d1 = distToBoundary->data[idx];
+                                    const double d2 = distToBoundary->data[nidx];
+                                    if (d1 + d2 > 0) weight = (d1 + d2) / std::max(d1, 0.001*(d1 + d2)); // This is skipped if there is NAN
+                                }
+                                b[row]        += weight * neighborVal;
+                                neighborCount += weight;
                             }
                             // FDM_EXTERIOR points are ignored
                         }
                         // Neighbors outside the grid are treated as FDM_EXTERIOR
                     }
 
-                    // Set the diagonal entry
-                    tripletList.emplace_back(Triplet(row, row, neighborCount));
+                    // Set the diagonal entry. A single voxel without any neighbors has the solution of 0.
+                    tripletList.emplace_back(Triplet(row, row, (neighborCount > 0) ? neighborCount : 1.0));
                 }
                 // Else, skip FDM_EXTERIOR and Dirichlet BC points
             }
@@ -90,16 +97,13 @@ bool NIBR::FDMsolveLaplacianWithDirichletBC(Image<double>& problem, Image<double
     A.makeCompressed();
 
     // Iterative solver with preconditioning
+    // The solution quickly approaches to 0 far from the boundaries that are not 0. The tolerance is small, so that these values are correct too.
+    // For the same reason, there is no regularization term, since it can be larger than the differences between these values.
     Eigen::ConjugateGradient<SpMat, Eigen::Lower|Eigen::Upper, Eigen::IncompleteCholesky<double>> solver;
 
     // Adjust solver parameters
-    solver.setTolerance(1e-8);
+    solver.setTolerance(1e-12);
     solver.setMaxIterations(1000);
-
-    // Add regularization term
-    SpMat I(eqIndex, eqIndex);
-    I.setIdentity();
-    A += 1e-6 * I;
 
     disp(MSG_INFO,"Solving Laplace's equation");
 
@@ -116,7 +120,7 @@ bool NIBR::FDMsolveLaplacianWithDirichletBC(Image<double>& problem, Image<double
     }
 
     disp(MSG_INFO, "Solver converged in %d iterations", solver.iterations());
-    disp(MSG_INFO, "Estimated error: %f", solver.error());
+    disp(MSG_INFO, "Estimated error: %.2e", solver.error());
 
     // Map the solution back to the solution image
     solution.createFromTemplate(problem, true);

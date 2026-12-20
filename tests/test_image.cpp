@@ -228,6 +228,39 @@ TEST_CASE("values are converted to the type of the image that reads them")
     CHECK(read.data[1] == 3);
 }
 
+TEST_CASE("NAN values are only kept if this is asked")
+{
+    Image<float> img;
+    makeRamp(img);
+    img.data[3] = NAN;
+    img.data[4] = INFINITY;
+    TempDir dir;
+    const std::string fname = dir / "nan.nii.gz";
+    REQUIRE(img.write(fname));
+
+    Image<float> ordinary(fname);
+    REQUIRE(ordinary.read());
+    CHECK(ordinary.data[3] == 0);
+    CHECK(ordinary.data[4] == 0);
+
+    Image<float> kept(fname);
+    kept.setKeepNaN(true);
+    REQUIRE(kept.read());
+    CHECK(std::isnan(kept.data[3]));
+    CHECK(std::isinf(kept.data[4]));
+
+    int wrong = 0;
+    for (int64_t n = 5; n < img.numel; n++)
+        if (kept.data[n] != img.data[n]) wrong++;
+    CHECK(wrong == 0);
+
+    // Integers can't be NAN
+    Image<int> integers(fname);
+    integers.setKeepNaN(true);
+    REQUIRE(integers.read());
+    CHECK(integers.data[3] == 0);
+}
+
 TEST_CASE("files that can't be read")
 {
     TempDir dir;

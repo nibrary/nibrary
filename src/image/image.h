@@ -86,6 +86,7 @@ namespace NIBR
         float         dataScaler;
         float         dataOffset;
         DATATYPE      inputDataType;    // This is the input data type NOT the data type of this image.
+        bool          keepNaN{false};   // If false, NAN and infinite values become 0 when nifti images are read
         
         void          setFilePath(std::string _filePath) {filePath = _filePath; fileExtension = getFileExtension(_filePath);};
         void          setFilePath(const char* _filePath) {setFilePath(std::string(_filePath));};
@@ -118,6 +119,8 @@ namespace NIBR
         
         void          setOutsideVal(T _outsideVal) {outsideVal = _outsideVal;}
         T             getOutsideVal() {return outsideVal;}
+
+        void          setKeepNaN(bool _keepNaN) {keepNaN = _keepNaN;}   // Must be set before read()
         
         void          setInterpolationMethod(INTERPMETHOD _interpMethod);
         INTERPMETHOD  getInterpolationMethod() {return interpMethod;}
@@ -323,6 +326,7 @@ namespace NIBR
         dataOffset          = img.dataOffset;
         memcpy(indexOrder,img.indexOrder,7*sizeof(int));
         inputDataType       = img.inputDataType;
+        keepNaN             = img.keepNaN;
         setInterpolationMethod(interpMethod);
 
         createFromTemplate(img,true);
@@ -367,6 +371,7 @@ namespace NIBR
         dataOffset          = img.dataOffset;
         memcpy(indexOrder,img.indexOrder,7*sizeof(int));
         inputDataType       = img.inputDataType;
+        keepNaN             = img.keepNaN;
         setInterpolationMethod(interpMethod);
 
         createFromTemplate(img,true);

@@ -110,6 +110,7 @@ NIBR::Image<T>::Image(const Image &img) {
     dataOffset          = img.dataOffset;
     memcpy(indexOrder,img.indexOrder,7*sizeof(int));
     inputDataType       = img.inputDataType;
+    keepNaN             = img.keepNaN;
     setInterpolationMethod(interpMethod);
     allocData();
     memcpy(data,img.data,numel*sizeof(T));

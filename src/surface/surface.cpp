@@ -91,6 +91,8 @@ void NIBR::Surface::init() {
     compVolume          = std::vector<double>();
     grid                = std::vector<std::vector<std::vector<std::vector<int>>>>();
     maskAndBoundary.clear();
+    distImage.clear();
+    distImage.shrink_to_fit();
     maskAndBoundary.setInterpolationMethod(NEAREST);
     enabledPointCheck   = false;
     pointCheckGridRes   = 0;
@@ -376,6 +378,7 @@ void NIBR::Surface::copyFrom(const Surface& obj)
     compVolume          = obj.compVolume;
     grid                = obj.grid;
     maskAndBoundary     = obj.maskAndBoundary;
+    distImage           = obj.distImage;
     maskAndBoundary.setInterpolationMethod(NEAREST);
     enabledPointCheck   = obj.enabledPointCheck;
     pointCheckGridRes   = obj.pointCheckGridRes;
@@ -392,6 +395,15 @@ void NIBR::Surface::copyFrom(const Surface& obj)
     boundaries              = obj.boundaries;
     boundaryLengths         = obj.boundaryLengths;
     boundaryAreas           = obj.boundaryAreas;
+
+    // Search trees can't be copied, but they are needed if the point check is enabled
+    if (enabledPointCheck) {
+        prepIglAABBTree();
+        if (!compClosedAndOpen.empty()) {
+            if (getClosedPart().nv > 0) getClosedPart().prepIglAABBTree();
+            if (getOpenPart().nv > 0)   getOpenPart().prepIglAABBTree();
+        }
+    }
 
 }
 
@@ -507,9 +519,7 @@ void Surface::reset() {
     manifoldOrNot       = MANIFOLDORNOT;
     interpretAs2D       = false;
 
-    V = Eigen::MatrixXd();
-    F = Eigen::MatrixXi();
-    AABB_tree = igl::AABB<Eigen::MatrixXd,3>();
+    clearIglVariables();
 
     centersOfFaces      = NULL;
     normalsOfFaces      = NULL;
@@ -533,6 +543,8 @@ void Surface::reset() {
     compVolume.clear();
     grid.clear();
     maskAndBoundary.clear();
+    distImage.clear();
+    distImage.shrink_to_fit();
     maskAndBoundary.setInterpolationMethod(NEAREST);
     enabledPointCheck = false;
     pointCheckGridRes = 0;
@@ -724,6 +736,15 @@ void NIBR::Surface::fromEigen() {
     // disp(MSG_DEBUG,"Done fromEigen()");
 }
 
+void NIBR::Surface::clearIglVariables() {
+    V         = Eigen::MatrixXd();
+    F         = Eigen::MatrixXi();
+    AABB_tree = igl::AABB<Eigen::MatrixXd,3>();
+    fwn_bvh.ut_solid_angle.clear(); // This can't be assigned
+    fwn_bvh.U = {};
+    fwn_bvh.F = {};
+}
+
 void NIBR::Surface::prepIglAABBTree() {
 
     // disp(MSG_DEBUG,"prepIglAABBTree()");
@@ -822,6 +843,7 @@ void NIBR::Surface::flipNormalsOfFaces() {
     for (int n=0; n<nf; n++) {
         std::swap(faces[n][0],faces[n][2]);
     }
+    if (!enabledPointCheck) clearIglVariables(); // These have the previous faces
 }
 
 
@@ -910,6 +932,7 @@ void NIBR::Surface::applyAffineTransform(float** affT) {
         
         
     }
+    if (!enabledPointCheck) clearIglVariables(); // These have the previous vertices
     
 }
 

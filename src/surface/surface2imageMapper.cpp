@@ -14,7 +14,7 @@ void NIBR::surfaceMask(NIBR::Image<bool>* img, NIBR::Surface* surf)
     if (surf->interpretAs2D) return; // In this case, there is only BOUNDARY and OUTSIDE
 
     surf->getClosedAndOpenComponents();
-    Surface& closed = surf->compClosedAndOpen[0];
+    Surface& closed = surf->getClosedPart();
     closed.prepIglAABBTree();
 
     auto getMask = [&](const NIBR::MT::TASK& task)->void {
@@ -40,7 +40,7 @@ void NIBR::surfaceMaskWithBoundary(NIBR::Image<int8_t>* img, NIBR::Surface* surf
 {
 
     surf->getClosedAndOpenComponents();
-    Surface& closed = surf->compClosedAndOpen[0];
+    Surface& closed = surf->getClosedPart();
     closed.prepIglAABBTree();
 
     auto getMaskAndBoundary = [&](const NIBR::MT::TASK& task)->void {

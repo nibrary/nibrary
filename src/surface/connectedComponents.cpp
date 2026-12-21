@@ -12,6 +12,7 @@ void NIBR::Surface::getConnectedComponents()
         return;
     }
 
+    const bool hadNeighbors = (neighboringVertices != NULL);
     getNeighboringVertices();
     std::vector<bool> visited(nv, false); // mark all vertices as not visited
 
@@ -51,6 +52,12 @@ void NIBR::Surface::getConnectedComponents()
         }
     }
 
+    // These take much more memory than the mesh, so they are not kept if they were computed only for this function
+    if (!hadNeighbors) {
+        delete[] neighboringVertices;
+        neighboringVertices = NULL;
+    }
+
     disp(MSG_DEBUG,"Done getConnectedComponents()");
 
 }
@@ -67,23 +74,11 @@ void NIBR::Surface::getClosedAndOpenComponents()
 
     isClosed();
 
-    Surface closedPart;
-    Surface openPart;
-
     compClosedAndOpen.clear();
     compClosedAndOpen.resize(2);
 
-    if (openOrClosed == OPEN) {
-
-        compClosedAndOpen[0] = closedPart;
-        compClosedAndOpen[1] = *this;
-
-    } else if (openOrClosed == CLOSED) {
-
-        compClosedAndOpen[0] = *this;
-        compClosedAndOpen[1] = openPart;
-
-    } else {
+    // If all of the surface is closed or open, then the surface itself is used instead of a copy. See getClosedPart and getOpenPart.
+    if (openOrClosed == OPENANDCLOSED) {
 
         std::vector<int> closedInds;
         std::vector<int> openInds;

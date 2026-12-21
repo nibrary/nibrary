@@ -46,6 +46,7 @@
 #include "dMRI/tractography/mappers/tractogramMap_imageIndexer.h"
 #include "dMRI/tractography/mappers/tractogramMap_surfaceIndexer.h"
 
+#include "dMRI/tractography/pathway/harp.h"
 #include "dMRI/tractography/pathway/pathway.h"
 #include "dMRI/tractography/pathway/parseRule.h"
 

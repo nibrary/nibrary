@@ -173,6 +173,9 @@ namespace NIBR
         void getNeighboringFaces();
         void getConnectedComponents();
         void getClosedAndOpenComponents();
+        // The following can be used after getClosedAndOpenComponents. They return this surface itself, if all of it is closed or open.
+        Surface& getClosedPart() {return (openOrClosed == CLOSED) ? *this : compClosedAndOpen[0];}
+        Surface& getOpenPart()   {return (openOrClosed == OPEN)   ? *this : compClosedAndOpen[1];}
         void calcNormalsOfVertices();
         void calcTriangleVectors();
         void calcGaussianCurvature();
@@ -197,6 +200,9 @@ namespace NIBR
         void  enablePointCheck(float gridRes);
         void  make2D() {interpretAs2D = true;}
         void  make3D() {interpretAs2D = false;}
+
+        // Returns how far a voxel of maskAndBoundary is to the surface. All voxels closer than this are outside. It is 0 without enablePointCheck.
+        double getVoxelDist(const double* ijk) const;
 
         short whereIsPoint(float* p);
         bool  isPointInside(float* p);
@@ -265,7 +271,7 @@ namespace NIBR
         // Connected components
         std::vector<Surface>        comp;
         std::vector<OpenOrClosed>   compOpenOrClosed;
-        std::vector<Surface>        compClosedAndOpen;
+        std::vector<Surface>        compClosedAndOpen;  // Only has the parts when the surface has both. Otherwise the parts are empty. See getClosedPart and getOpenPart.
         std::vector<double>         compArea;
         std::vector<double>         compVolume;
 
@@ -295,10 +301,13 @@ namespace NIBR
         float pointCheckGridRes;
         std::vector<std::vector<std::vector<std::vector<int>>>> grid;
         NIBR::Image<int8_t> maskAndBoundary;
+        std::vector<uint8_t> distImage;                 // Same size as maskAndBoundary, see prepDistImage. Used by intersectSegment to skip segments that can't reach the surface.
 
     private:
         std::string filePath;
         void copyFrom(const Surface& obj);
+        void clearIglVariables();
+        void prepDistImage();
 
         bool readVTKMeshHeader();
         bool readGIIMeshHeader();

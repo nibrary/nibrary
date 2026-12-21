@@ -191,6 +191,113 @@ TEST_CASE("image and surface rules")
     CHECK(keeps({"require_entry",     "5,0,0,1"}));
 }
 
+TEST_CASE("checking the region of a single rule")
+{
+    TempDir dir;
+    Image<int8_t> mask;
+    makeImage(mask, 12, 5, 5);
+    *mask.at(5,2,2) = 1;
+    REQUIRE(mask.write(dir / "mask.nii.gz"));
+    REQUIRE(surfMakeBox({4.5f,5.5f,1.5f,2.5f,1.5f,2.5f}).write(dir / "box.vtk"));
+
+    // The same region around (5,2,2) as a sphere, an image and a surface
+    for (std::string region : {std::string("5,2,2,0.5"), dir / "mask.nii.gz", dir / "box.vtk"}) {
+        INFO("region: ", region);
+        auto rules = parsePathwayInput({"require_entry", region});
+        REQUIRE(rules.size() == 1);
+        rules[0].surfaceUseDim = surf_useDim_3D;
+        Pathway pw;
+        REQUIRE(pw.add(rules[0]));
+        REQUIRE(pw.verify());
+
+        Point3D in = {5,2,2}, out = {8,2,2};
+        CHECK(pw.isPointInsideRule(in.data(), 0));
+        CHECK_FALSE(pw.isPointInsideRule(out.data(), 0));
+
+        const std::vector<std::pair<Streamline,bool>> streamlines = {
+            {makeLine({1,2,2},    {9,2,2},    17), true},   // Goes through
+            {makeLine({1,2,2},    {9,2,2},     2), true},   // Goes through with a single segment, no point is inside
+            {makeLine({5,2,2},    {9,2,2},     9), true},   // Starts inside
+            {makeLine({1,2,2},    {5,2,2},     9), true},   // Ends inside
+            {makeLine({1,3.5f,2}, {9,3.5f,2}, 17), false},  // Passes by
+            {makeLine({1,2,2},    {3,2,2},     5), false},  // Ends before
+            {{{5,2,2}},                            true},
+            {{{8,2,2}},                            false},
+            {{},                                   false}
+        };
+
+        for (std::size_t n = 0; n < streamlines.size(); n++) {
+            INFO("streamline: ", n);
+            const auto& [s, enters] = streamlines[n];
+            CHECK(pw.isStreamlineEntering(s, 0) == enters);
+            if (s.size() > 1) {
+                Streamline copy = s;
+                CHECK(std::get<0>(pw.apply(copy)) == enters);  // Same as when the rule is applied
+            }
+        }
+    }
+}
+
+TEST_CASE("segments that can't reach a surface are skipped without changing the result")
+{
+    // Thin closed plate, and an open sheet without any thickness
+    Surface plate = surfMakeBox({-30,30,-30,30,-0.05f,0.05f});
+    std::vector<std::vector<float>> vertices = {{-30,-30,0.2f},{30,-30,0.2f},{30,30,0.2f},{-30,30,0.2f}};
+    std::vector<std::vector<int>>   faces    = {{0,1,2},{0,2,3}};
+    Surface sheet(vertices, faces);
+
+    std::mt19937 gen(1);
+    std::uniform_real_distribution<float> unit(0,1);
+    std::normal_distribution<float>       normal;
+
+    for (Surface* surf : {&plate, &sheet}) {
+        INFO("plate: ", surf == &plate);
+
+        Pathway all, fast;
+        for (Pathway* pw : {&all, &fast}) {
+            PathwayRule rule;
+            rule.src           = surf_src;
+            rule.type          = req_entry;
+            rule.surfaceSource = "surface";
+            rule.surfaceUseDim = surf_useDim_3D;
+            rule.surfSrc       = new Surface(*surf);
+            REQUIRE(pw->add(rule));
+        }
+        all.prules[0].surfSrc->distImage.clear();   // Nothing is skipped without this
+        REQUIRE_FALSE(fast.prules[0].surfSrc->distImage.empty());
+
+        // Single segments that are 100 voxels long, with both ends far away from the surface
+        CHECK(fast.isStreamlineEntering({{1.2f,2.3f,50},  {1.2f,2.3f,-50}}, 0));
+        CHECK(fast.isStreamlineEntering({{-20,-15,50},    {18,22,-50}},     0));
+        CHECK_FALSE(fast.isStreamlineEntering({{60,0,50}, {60,0,-50}},      0));    // Passes by
+        CHECK_FALSE(fast.isStreamlineEntering({{0,0,50},  {0,0,3}},         0));    // Ends before
+
+        int different = 0, entering = 0;
+        for (int n = 0; n < 5000; n++) {
+            Point3D center, dir;
+            for (int m = 0; m < 3; m++) {
+                center[m] = (m < 2) ? 80*unit(gen)-40 : normal(gen);
+                dir[m]    = normal(gen);
+            }
+            normalize(dir);
+            const float length   = 1 + 149*unit(gen);
+            const float shift    = unit(gen);
+            const int   segments = 1 << int(8*unit(gen));   // 1 to 128
+            Streamline s;
+            for (int k = 0; k <= segments; k++) {
+                const float t = length*(float(k)/segments - shift);
+                s.push_back({center[0]+t*dir[0], center[1]+t*dir[1], center[2]+t*dir[2]});
+            }
+            const bool expected = all.isStreamlineEntering(s, 0);
+            entering  += expected;
+            different += (fast.isStreamlineEntering(s, 0) != expected);
+        }
+        CHECK(different == 0);
+        CHECK(entering  > 500);
+        CHECK(entering  < 4500);
+    }
+}
+
 TEST_CASE("wrong rules are refused")
 {
     CHECK(parsePathwayInput({"unknown_rule", "1,2,3,4"}).empty());

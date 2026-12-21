@@ -121,6 +121,78 @@ TEST_CASE("isPointInside")
     CHECK(wrong == 0);
 }
 
+TEST_CASE("point check of closed, open and mixed surfaces")
+{
+    float in[3] = {0.1f, 0.2f, 0.3f}, near[3] = {0.95f, 0.3f, 0.2f}, out[3] = {1.05f, 0.3f, 0.2f}, moved[3] = {10.95f, 0.3f, 0.2f};
+
+    auto check = [&](Surface& s) {
+        CHECK(s.isPointInside(in));
+        CHECK(s.isPointInside(near));   // In a voxel at the boundary
+        CHECK_FALSE(s.isPointInside(out));
+        CHECK(s.distToPoint(near) == Approx(0.05).epsilon(0.01));
+        CHECK(s.distToPoint(out)  == Approx(-0.05).epsilon(0.01));
+    };
+
+    Surface box = makeBox();
+    box.enablePointCheck(0.25f);
+
+    SUBCASE("closed surfaces are not copied") {
+        check(box);
+        CHECK(&box.getClosedPart()   == &box);
+        CHECK(box.getOpenPart().nv   == 0);
+        CHECK(box.neighboringVertices == NULL);
+    }
+
+    SUBCASE("open surfaces are not copied") {
+        Surface open = makeOpenBox();
+        open.enablePointCheck(0.25f);
+        CHECK(&open.getOpenPart()    == &open);
+        CHECK(open.getClosedPart().nv == 0);
+        CHECK_FALSE(open.isPointInside(in));
+    }
+
+    SUBCASE("surfaces with closed and open parts") {
+        Surface shifted = makeOpenBox();
+        for (int n = 0; n < shifted.nv; n++) shifted.vertices[n][0] += 10;
+        Surface both = surfMerge(makeBox(), shifted);
+        both.enablePointCheck(0.25f);
+        check(both);
+        CHECK_FALSE(both.isPointInside(moved));
+        CHECK(both.getClosedPart().nf == 12);
+        CHECK(both.getOpenPart().nf   == 10);
+        Surface copy = both;
+        check(copy);
+    }
+
+    SUBCASE("copies can be used the same way") {
+        Surface copy = box;
+        check(copy);
+        Surface assigned = makeOpenBox();
+        assigned.enablePointCheck(0.25f);
+        assigned = box;
+        check(assigned);
+    }
+
+    SUBCASE("surfaces that are changed after a reset") {
+        box.reset();
+        for (int n = 0; n < box.nv; n++) box.vertices[n][0] += 10;
+        box.enablePointCheck(0.25f);
+        CHECK(box.isPointInside(moved));
+        CHECK_FALSE(box.isPointInside(near));
+    }
+
+    SUBCASE("surfaces that are changed before enabling the point check") {
+        Surface s = makeBox();
+        s.prepIglAABBTree();
+        float r0[4] = {1,0,0,10}, r1[4] = {0,1,0,0}, r2[4] = {0,0,1,0};
+        float* shift[3] = {r0, r1, r2};
+        s.applyAffineTransform(shift);
+        s.enablePointCheck(0.25f);
+        CHECK(s.isPointInside(moved));
+        CHECK_FALSE(s.isPointInside(near));
+    }
+}
+
 TEST_CASE("distance to a point")
 {
     Surface box = makeBox();
@@ -294,6 +366,99 @@ TEST_CASE("enablePointCheck for open surfaces")
     plane.enablePointCheck(1);
     float p[3] = {1,1,2};
     CHECK(plane.squaredDistToPoint(p) == Approx(4));
+}
+
+TEST_CASE("distance image")
+{
+    Surface box = surfMakeBox({-3,3,-2,2,-0.05f,0.05f});
+    double corner[3] = {0,0,0};
+    CHECK(box.getVoxelDist(corner) == 0);   // Not computed yet
+    box.enablePointCheck(0.5f);
+
+    const auto& dims = box.maskAndBoundary.imgDims;
+    REQUIRE(int64_t(box.distImage.size()) == dims[0]*dims[1]*dims[2]);
+
+    std::vector<std::array<int64_t,3>> region;
+    for (int64_t k = 0; k < dims[2]; k++)
+        for (int64_t j = 0; j < dims[1]; j++)
+            for (int64_t i = 0; i < dims[0]; i++)
+                if (box.maskAndBoundary(i,j,k) != OUTSIDE) region.push_back({i,j,k});
+    REQUIRE_FALSE(region.empty());
+
+    // Compare with the distance to all voxels of the region, also for voxels that are not in the image. These can be closer than what they are.
+    int wrong = 0;
+    for (int64_t k = -3; k < dims[2]+3; k++)
+        for (int64_t j = -3; j < dims[1]+3; j++)
+            for (int64_t i = -3; i < dims[0]+3; i++) {
+                int64_t expected = INT64_MAX;
+                for (const auto& r : region) expected = std::min(expected, std::max({std::abs(r[0]-i), std::abs(r[1]-j), std::abs(r[2]-k)}));
+                const double ijk[3]  = {double(i), double(j), double(k)};
+                const bool   inImage = (i >= 0) && (j >= 0) && (k >= 0) && (i < dims[0]) && (j < dims[1]) && (k < dims[2]);
+                const double dist    = box.getVoxelDist(ijk);
+                wrong += inImage ? (dist != expected) : ((dist > expected) || (dist < 0));
+            }
+    CHECK(wrong == 0);
+
+    const double notFinite[3] = {NAN, 0, INFINITY};
+    CHECK(box.getVoxelDist(notFinite) == 0);
+
+    Surface copy(box);
+    CHECK(copy.distImage == box.distImage);
+    box.reset();
+    CHECK(box.distImage.empty());
+}
+
+TEST_CASE("intersectSegment gives the same output when it skips segments that can't reach the surface")
+{
+    std::vector<std::vector<float>> vertices = {{-10,-10,0.2f},{10,-10,0.2f},{10,10,0.2f},{-10,10,0.2f}};
+    std::vector<std::vector<int>>   faces    = {{0,1,2},{0,2,3}};
+
+    std::mt19937 gen(1);
+    std::uniform_real_distribution<float> unit(0,1);
+    std::normal_distribution<float>       normal;
+
+    auto same = [](double a, double b) {return (std::isnan(a) && std::isnan(b)) || (a == b);};
+
+    for (int type = 0; type < 3; type++) {
+        INFO("closed box, thin closed plate, open sheet: ", type);
+
+        Surface fast = (type == 0) ? surfMakeBox({-10,10,-10,10,-10,10}) :
+                       (type == 1) ? surfMakeBox({-10,10,-10,10,-0.05f,0.05f}) : Surface(vertices, faces);
+        fast.isClosed();
+        if (type == 2) fast.make2D(); else fast.make3D();
+        fast.enablePointCheck(1);
+        REQUIRE_FALSE(fast.distImage.empty());
+
+        Surface all(fast);
+        all.distImage.clear();      // Nothing is skipped without this
+
+        int different = 0, intersecting = 0;
+        for (int n = 0; n < 20000; n++) {
+            Point3D beg, end;
+            const float length = std::pow(100.0f, unit(gen)); // 1 to 100 mm
+            for (int m = 0; m < 3; m++) {
+                beg[m] = 60*unit(gen) - 30;
+                end[m] = normal(gen);
+            }
+            normalize(end);
+            for (int m = 0; m < 3; m++) end[m] = beg[m] + length*end[m];
+
+            LineSegment seg;
+            seg.beg = beg.data();
+            seg.end = end.data();
+            vec3sub(seg.dir, seg.end, seg.beg);
+            seg.len = norm(seg.dir);
+            normalize(seg.dir);
+
+            const auto [aBeg, aEnd, aDist, aFace, aOut, aTrans] = all.intersectSegment(&seg);
+            const auto [fBeg, fEnd, fDist, fFace, fOut, fTrans] = fast.intersectSegment(&seg);
+
+            intersecting += !std::isnan(aDist);
+            different    += !((aBeg == fBeg) && (aEnd == fEnd) && same(aDist, fDist) && (aFace == fFace) && (aOut == fOut) && same(aTrans, fTrans));
+        }
+        CHECK(different == 0);
+        CHECK(intersecting > 200);
+    }
 }
 
 TEST_CASE("memory: reading gii files")

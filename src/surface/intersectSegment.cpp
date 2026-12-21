@@ -24,6 +24,16 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
     // disp(MSG_DEBUG,"B: [%d,%d,%d]",B[0],B[1],B[2]);
 
     
+    // Skip the segment if it can't reach the surface. All voxels closer than safeDist to the beginning are outside. These make a cube,
+    // so if the end is also in it, then the whole segment is outside. One voxel is left as a margin.
+    const double begVoxel[3] = {std::round(p0[0]), std::round(p0[1]), std::round(p0[2])};
+    const double safeDist    = getVoxelDist(begVoxel);
+    bool         isInReach   = false;
+    for (int m = 0; m < 3; m++)
+        if (!(std::abs(std::round(p1[m]) - begVoxel[m]) + 1 < safeDist)) isInReach = true; // also when there is a NAN
+
+    if (!isInReach) return std::make_tuple(false,false,NAN,INT_MIN,false,NAN);
+
     // Returns <isBegInside,isEndInside,dist,intFaceInd,towardsOutside,boundaryTransitionDist>
     bool    begIsInside             = false;
     bool    endIsInside             = false;

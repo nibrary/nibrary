@@ -229,6 +229,11 @@ namespace NIBR
         bool                        checkEndsInside(float* p, Walker* walker);
         bool                        skipSeed(Walker* walker, bool reverseDir);
 
+        // Check the region of a single rule, regardless of the type of the rule. These work for all kinds of regions, i.e. spheres, images and surfaces.
+        // They don't change the pathway, so many threads can use them at the same time.
+        bool                        isPointInsideRule(float*  p, int ruleNo);
+        bool                        isStreamlineEntering(const NIBR::Streamline& streamline, int ruleNo);
+
         // Apply pathway rules and log
         std::tuple<bool,NIBR::Streamline>                                        apply(NIBR::Streamline& streamline);                                                    // Returns false and empty streamline if discarded, true and the output streamline if kept
         std::tuple<NIBR::StreamlineBatch,std::vector<int>,NIBR::StreamlineBatch> apply(NIBR::StreamlineBatch& inpBatch, bool outputDiscarded = false);  // Returns kept streamlines, their indices, and discarded streamline if outputDiscard is true
@@ -250,7 +255,6 @@ private:
         bool                        getSeedInd(Walker* walker);
 
         bool                        isPointAtEdgeOfRule(float*  p, int ruleNo, float distThresh);
-        bool                        isPointInsideRule(float*  p, int ruleNo);
         std::tuple<bool,float>      isSegmentEntering(const LineSegment& segment, int ruleNo);
         std::tuple<bool,float>      isSegmentExiting (const LineSegment& segment, int ruleNo);
         bool                        setEntryStatus(Walker* w, int ruleNo);    // Check and set entry status. Discard if stop conditions can't be satisfied.

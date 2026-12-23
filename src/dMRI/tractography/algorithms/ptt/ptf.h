@@ -26,7 +26,7 @@ public:
     float  k2;
 
     float       likelihood;
-    RandomDoer  doRandomThings;
+    RandomDoer& doRandomThings; // Shared by all the PTFs of a thread, since preparing a new one for each seed is slow
     
     // First set the (initial) position of the parallel transport frame (PTF), i.e. set the seed point
     void  setPosition(float* pos);

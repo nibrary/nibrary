@@ -326,6 +326,15 @@ void NIBR::Pathway::printDiscardingReason(NIBR::Walker* walker)
     case DISCARD_SEED:              disp(MSG_INFO,"DISCARD_SEED"); break;
     case IMPROPER_SEED:             disp(MSG_INFO,"IMPROPER_SEED"); break;
     case REACHED_TIME_LIMIT:        disp(MSG_INFO,"REACHED_TIME_LIMIT"); break;
+    case DISCARDED_BY_HARP_L1:       disp(MSG_INFO,"DISCARDED_BY_HARP_L1"); break;
+    case DISCARDED_BY_HARP_L2:       disp(MSG_INFO,"DISCARDED_BY_HARP_L2"); break;
+    case DISCARDED_BY_HARP_L3:       disp(MSG_INFO,"DISCARDED_BY_HARP_L3"); break;
+    case DISCARDED_BY_HARP_L4:       disp(MSG_INFO,"DISCARDED_BY_HARP_L4"); break;
+    case DISCARDED_BY_HARP_L5:       disp(MSG_INFO,"DISCARDED_BY_HARP_L5"); break;
+    case DISCARDED_BY_HARP_L6:       disp(MSG_INFO,"DISCARDED_BY_HARP_L6"); break;
+    case DISCARDED_BY_HARP_L7:       disp(MSG_INFO,"DISCARDED_BY_HARP_L7"); break;
+    case DISCARDED_BY_HARP_L8:       disp(MSG_INFO,"DISCARDED_BY_HARP_L8"); break;
+    case DISCARDED_BY_HARP_UNKEEP:   disp(MSG_INFO,"DISCARDED_BY_HARP_UNKEEP"); break;
     default: break;
     }
 }

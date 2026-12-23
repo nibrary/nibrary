@@ -56,6 +56,17 @@ SeederOutputState Seed::getSeed(float* p,float *dir, int tID) {
 
 }
 
+void Seed::refresh() {
+
+    Seeder* current = TRACKER::pw.getSeeder();
+
+    if (seeder != current) {
+        seeder  = current;
+        isReady = false;
+    }
+
+}
+
 void Seed::clear() {
 
     surf_faceDensity_filename   = "";

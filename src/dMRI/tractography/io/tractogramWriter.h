@@ -30,6 +30,7 @@ namespace NIBR
         virtual void setTRXReference(const Image<bool>& /*reference*/) {}
         virtual void setVTKFields(const std::vector<TractogramField>& /*fields*/) {}
         virtual void setTRXFields(const std::vector<TractogramField>& /*fields*/) {}
+        virtual void setTRXGroups(const std::map<std::string, std::vector<uint32_t>>& /*groups*/) {}
         virtual void setTRXDtype(const std::string& /*dtype*/) {}
     };
 
@@ -49,6 +50,7 @@ namespace NIBR
         template<typename T>
         void setTRXReference(const Image<T>& refImg) {if (pImpl_) { Image<bool> tmp; tmp.createFromTemplate(refImg,false); pImpl_->setTRXReference(tmp);} else {disp(MSG_WARN, "Cannot set TRX reference info: writer implementation is null.");}}
         void setTRXFields(const std::vector<TractogramField>& fields);
+        void setTRXGroups(const std::map<std::string, std::vector<uint32_t>>& groups);
         void setVTKIsAscii(bool isAscii = true); // Has to be used immediately after the constructor
         void setVTKFields(const std::vector<TractogramField>& fields);
         void setTRXDtype(const std::string& dtype);

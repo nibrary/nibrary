@@ -128,8 +128,6 @@ bool NIBR::SCimageIndexer::processStreamline(const Streamline& streamline, std::
     std::vector<NIBR::Segment> end1;
     std::vector<NIBR::Segment> end2;
 
-    std::mutex modifier;
-
     auto insert2Conn = [&]()->void {
         
         int frLabel, toLabel;

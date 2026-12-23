@@ -108,7 +108,7 @@ bool NIBR::Surface::isClosed() {
         if (!foundOpen && foundClosed) {
             openOrClosed = CLOSED;
             disp(MSG_DEBUG,"Done isClosed. Surface is closed.");
-            return false;
+            return true;
         }
 
         if (foundOpen && foundClosed) {

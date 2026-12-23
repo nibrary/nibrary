@@ -11,7 +11,7 @@ class TractographyAlgorithm;
 class TrackingThread {
 public:
 
-	TrackingThread(int _seed_no);
+	TrackingThread(int _id, int _threadId); // _threadId is the thread that runs this object. It must be smaller than TRACKER::nThreads.
 	~TrackingThread();
 
 	int                     id;

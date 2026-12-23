@@ -57,7 +57,9 @@ bool TRXWriter::writeBatch(const StreamlineBatch& batch)
     }
 
     for (const auto& streamline : batch) {
+        const size_t inputIndex = inputStreamlineCount_++;
         if (streamline.empty()) continue;
+        writtenIndices_.push_back(inputIndex);
         stream_.push_streamline(streamline);
         lengths_.push_back(streamline.size());
     }
@@ -108,6 +110,24 @@ bool TRXWriter::writeEmptyFile()
     return true;
 }
 
+// Groups have the indices of the input streamlines. These are changed if there are empty streamlines, since they are not written.
+bool TRXWriter::writeGroups()
+{
+    const bool allWritten = (writtenIndices_.size() == inputStreamlineCount_);
+    const auto groups     = allWritten ? groups_ : subsetGroups(groups_, writtenIndices_);
+
+    if (groups.empty()) return true;
+
+    try {
+        trx::append_groups_to_zip(filename_, groups);
+    } catch (const std::exception& e) {
+        disp(MSG_ERROR, "TRXWriter: Failed to write groups to %s: %s", filename_.c_str(), e.what());
+        return false;
+    }
+
+    return true;
+}
+
 bool TRXWriter::close(long& finalStreamlineCount, long& finalPointCount)
 {
     if (!is_open_) {
@@ -123,22 +143,33 @@ bool TRXWriter::close(long& finalStreamlineCount, long& finalPointCount)
 
     if (finalStreamlineCount == 0) {
         disp(MSG_WARN, "TRXWriter: No streamlines to write for %s.", filename_.c_str());
-        return writeEmptyFile();
+        return writeEmptyFile() && writeGroups();
     }
+
+    // trx-cpp can only write fields with floating point numbers, so integers are converted
+    auto isWritable = [&](const TractogramField& field)->bool {
+        if (field.data == nullptr) return false;
+        if ((field.datatype == FLOAT32_DT) || (field.datatype == INT32_DT)) return true;
+        disp(MSG_WARN, "TRXWriter: Field '%s' is not written, since its data type is not supported.", field.name.c_str());
+        return false;
+    };
 
     // Push DPS (STREAMLINE_OWNER) fields
     for (const auto& field : fields_) {
         if (field.owner != STREAMLINE_OWNER) continue;
-        if (field.datatype != FLOAT32_DT)    continue;
-        if (field.data == nullptr)            continue;
-
-        float** data = reinterpret_cast<float**>(field.data);
+        if (!isWritable(field))              continue;
 
         std::vector<float> flat;
         flat.reserve(static_cast<size_t>(finalStreamlineCount) * field.dimension);
-        for (size_t s = 0; s < static_cast<size_t>(finalStreamlineCount); ++s)
-            for (int d = 0; d < field.dimension; ++d)
-                flat.push_back(data[s][d]);
+
+        auto flatten = [&](auto** data) {
+            for (size_t s : writtenIndices_)
+                for (int d = 0; d < field.dimension; ++d)
+                    flat.push_back(static_cast<float>(data[s][d]));
+        };
+
+        if (field.datatype == INT32_DT) flatten(reinterpret_cast<int**>(field.data));
+        else                            flatten(reinterpret_cast<float**>(field.data));
 
         const std::string dps_name = (field.dimension > 1)
             ? field.name + "." + std::to_string(field.dimension)
@@ -155,28 +186,32 @@ bool TRXWriter::close(long& finalStreamlineCount, long& finalPointCount)
     // Push POINT_OWNER fields as DPV before finalizing
     for (const auto& field : fields_) {
         if (field.owner != POINT_OWNER)    continue;
-        if (field.datatype != FLOAT32_DT)  continue;
-        if (field.data == nullptr)          continue;
-
-        float*** data = reinterpret_cast<float***>(field.data);
+        if (!isWritable(field))            continue;
 
         // Flatten to row-major interleaved: [p0_d0, p0_d1, ..., p1_d0, ...]
         std::vector<float> flat;
         flat.reserve(static_cast<size_t>(finalPointCount) * field.dimension);
-        for (size_t s = 0; s < lengths_.size(); ++s) {
-            if (data[s] == nullptr) {
-                // Streamline color was not computed (e.g. allocation failure) — fill with zeros
-                for (size_t p = 0; p < lengths_[s]; ++p)
-                    for (int d = 0; d < field.dimension; ++d)
-                        flat.push_back(0.0f);
-                continue;
-            }
-            for (size_t p = 0; p < lengths_[s]; ++p) {
-                for (int d = 0; d < field.dimension; ++d) {
-                    flat.push_back(data[s][p][d]);
+
+        auto flatten = [&](auto*** data) {
+            for (size_t n = 0; n < lengths_.size(); ++n) {
+                const size_t s = writtenIndices_[n];
+                if (data[s] == nullptr) {
+                    // Streamline color was not computed (e.g. allocation failure) — fill with zeros
+                    for (size_t p = 0; p < lengths_[n]; ++p)
+                        for (int d = 0; d < field.dimension; ++d)
+                            flat.push_back(0.0f);
+                    continue;
+                }
+                for (size_t p = 0; p < lengths_[n]; ++p) {
+                    for (int d = 0; d < field.dimension; ++d) {
+                        flat.push_back(static_cast<float>(data[s][p][d]));
+                    }
                 }
             }
-        }
+        };
+
+        if (field.datatype == INT32_DT) flatten(reinterpret_cast<int***>(field.data));
+        else                            flatten(reinterpret_cast<float***>(field.data));
 
         // Embed n_cols in the name for multi-column DPV (e.g. "RGB.3")
         // so the zip entry becomes dpv/RGB.3.float32, which TRX readers parse correctly.
@@ -203,14 +238,7 @@ bool TRXWriter::close(long& finalStreamlineCount, long& finalPointCount)
     }
 
     // Append groups after finalize (append_groups_to_zip opens the zip without truncating)
-    if (!groups_.empty()) {
-        try {
-            trx::append_groups_to_zip(filename_, groups_);
-        } catch (const std::exception& e) {
-            disp(MSG_ERROR, "TRXWriter: Failed to write groups to %s: %s",
-                 filename_.c_str(), e.what());
-        }
-    }
+    if (!writeGroups()) return false;
 
     disp(MSG_DEBUG, "TRXWriter: Successfully closed %s. Streamlines: %ld, Points: %ld",
          filename_.c_str(), finalStreamlineCount, finalPointCount);

@@ -1,3 +1,4 @@
+#include <set>
 #include "trekker.h"
 // #include "algorithms/ptt/algorithm_ptt_params.h"
 #include "io/tractogramWriter.h"
@@ -39,6 +40,8 @@ Trekker::~Trekker()
     disp(MSG_DEBUG,"Seed cleaned");
     algorithm_clear();
     disp(MSG_DEBUG,"Algorithm cleaned");
+    TRACKER::harp.clear();
+    disp(MSG_DEBUG,"HARP cleaned");
     reset();
     disp(MSG_DEBUG,"Tracker cleaned");
 }
@@ -65,7 +68,7 @@ void Trekker::seed_surface_useNormForDir(bool useNorm) {TRACKER::seed.useSurfNor
 bool Trekker::pathway_addSeed(std::vector<std::string> rule) { 
 
     if (TRACKER::pw.hasSeed()) {
-        TRACKER::pw.remove(TRACKER::pw.getSeedRuleInd());
+        pathway_remove(TRACKER::pw.getSeedRuleInd());
     } 
     
     auto r = parseSeedInput(rule);
@@ -89,36 +92,34 @@ bool Trekker::pathway_addRule(std::vector<std::string> rule) {
 }
 
 
-bool Trekker::pathway_xact(std::string xact_fname, int xact_options) {
+bool Trekker::pathway_harp(std::string harp_fname, int options) {
 
-    if (xact_fname.empty()) return true;
-    
-    // First delete the existing seed rule if defined
+    if (harp_fname.empty()) return true;
+
+    const auto [success,seed,rules] = parseHarpInput(harp_fname, options);
+
+    if (!success)
+        return false;
+
     if (TRACKER::pw.hasSeed()) {
-        TRACKER::pw.remove(TRACKER::pw.getSeedRuleInd());
-    } 
-    
-    auto [success,seed,rules] = parseXactInput(xact_fname, XactTrackOption(xact_options)); 
-    
-    if (!success) 
-        return false; 
-        
-    if (!TRACKER::seed.setSeed(seed)) 
-        return false; 
-        
-    for (auto r : rules) { 
-        if(!TRACKER::pw.add(r)) 
-            return false;
-    } 
+        pathway_remove(TRACKER::pw.getSeedRuleInd());
+    }
 
-    disp(MSG_DETAIL,"All xact rules are included.");
-    
+    if (!TRACKER::seed.setSeed(seed))
+        return false;
+
+    for (const auto& r : rules) {
+        if(!TRACKER::pw.add(r))
+            return false;
+    }
+
+    disp(MSG_DETAIL,"All anatomical rules are included.");
+
     return true;
-    
+
 }
 
-
-bool Trekker::pathway_remove(int ruleInd)                   {return TRACKER::pw.remove(ruleInd);}
+bool Trekker::pathway_remove(int ruleInd)                   {bool removed = TRACKER::pw.remove(ruleInd); TRACKER::seed.refresh(); return removed;}
 bool Trekker::pathway_minLength(double len)                 {return TRACKER::pw.setMinLength(len);}
 bool Trekker::pathway_maxLength(double len)                 {return TRACKER::pw.setMaxLength(len);}
 bool Trekker::pathway_stopAtMax(bool q)                     {return TRACKER::pw.stopAtMax(q);}
@@ -126,6 +127,17 @@ bool Trekker::pathway_oneSided (bool q)                     {return TRACKER::pw.
 bool Trekker::pathway_inOrder  (bool q)                     {return TRACKER::pw.inOrder(q);}
 bool Trekker::pathway_skipSeed (bool q)                     {return TRACKER::pw.skipSeed(q);}
 // bool Trekker::pathway_noEdgeSeed (bool q)                   {return TRACKER::pw.noEdgeSeed(q);}
+
+// HARP
+bool Trekker::harp(std::string harp_fname, std::string classesToKeep) {
+
+    TRACKER::harp.clear();
+
+    if (harp_fname.empty()) return true;
+
+    return TRACKER::harp.setClassesToKeep(classesToKeep) && TRACKER::harp.init(harp_fname);
+
+}
 
 // Tracking options
 void Trekker::algorithm_clear() {
@@ -353,18 +365,6 @@ void Trekker::minDataSupport(std::string paramStr) {
 
 }
 
-void Trekker::superpeaks(std::string peaks_fname) {
-    switch (TRACKER::algorithm) {
-        case PTT:
-            TRACKER::params_ptt.img_peaks_path = peaks_fname;
-            TRACKER::params_ptt.needsUpdate();
-            break;
-
-        default:
-            break;
-    }
-}
-
 
 void Trekker::dataSupportExponent(double dataSupportExponent) {
     switch (TRACKER::algorithm) {
@@ -400,18 +400,6 @@ void Trekker::ignoreWeakLinks(double weakLinkThresh) {
     switch (TRACKER::algorithm) {
         case PTT:
             TRACKER::params_ptt.weakLinkThresh = weakLinkThresh;
-            TRACKER::params_ptt.needsUpdate();
-            break;
-
-        default:
-            break;
-    }
-}
-
-void Trekker::paramImgMask(std::string param_mask_fname) {
-    switch (TRACKER::algorithm) {
-        case PTT:
-            TRACKER::params_ptt.img_param_mask_path = param_mask_fname;
             TRACKER::params_ptt.needsUpdate();
             break;
 
@@ -701,6 +689,54 @@ void Trekker::probeQuality(std::string paramStr) {
 
 }
 
+void Trekker::superpeaks(std::string peaks_fname) {
+    switch (TRACKER::algorithm) {
+        case PTT:
+            TRACKER::params_ptt.img_peaks_path = peaks_fname;
+            TRACKER::params_ptt.needsUpdate();
+            break;
+
+        default:
+            break;
+    }
+}
+
+void Trekker::superbias(std::string bias_fname) {
+    switch (TRACKER::algorithm) {
+        case PTT:
+            TRACKER::params_ptt.img_bias_path = bias_fname;
+            TRACKER::params_ptt.needsUpdate();
+            break;
+
+        default:
+            break;
+    }
+}
+
+bool Trekker::superParam(std::string name, float atCortex, float atDeepWM) {
+
+    static const std::set<std::string> names = {"outputStep","stepSize","minRadiusOfCurvature","minDataSupport","dataSupportExponent","maxEstInterval",
+                                                "initMaxEstTrials","propMaxEstTrials","triesPerRejectionSampling","probeLength","probeRadius","probeCount","probeQuality"};
+
+    if (name == "writeStepSize")      name = "outputStep";
+    if (name == "maxSamplingPerStep") name = "triesPerRejectionSampling";
+
+    if (names.count(name) == 0) {
+        disp(MSG_ERROR, "Parameter can't change with the superbias: %s", name.c_str());
+        return false;
+    }
+
+    switch (TRACKER::algorithm) {
+        case PTT:
+            TRACKER::params_ptt.superParams[name] = std::make_pair(atCortex, atDeepWM);
+            TRACKER::params_ptt.needsUpdate();
+            return true;
+
+        default:
+            return false;
+    }
+}
+
 // Reset
 void Trekker::reset() { TRACKER::reset();}
 
@@ -745,10 +781,12 @@ bool Trekker::run(void* writer) {
 
     TRACKER::params_ptt.print();
     TRACKER::pw.print();
+
+    if (TRACKER::harp.isReady()) disp(MSG_INFO, "HARP keeps these streamlines: %s", TRACKER::harp.getClassesToKeep().c_str());
     
     // Run
     auto runTrekker = [&](const NIBR::MT::TASK& task)->bool {
-        TrackingThread tracker(task.no);
+        TrackingThread tracker(task.no,task.threadId);
         return tracker.track(static_cast<TractogramWriter*>(writer));
     };
 
@@ -756,7 +794,7 @@ bool Trekker::run(void* writer) {
     // Print progress
     std::atomic<bool> trackingFinished{false};
     std::thread coreThread([&]() {
-        NIBR::MT::MTRUN(TRACKER::seed.getMaxTrackerCount(), runTrekker,TRACKER::seed.getCount());
+        NIBR::MT::MTRUN(TRACKER::seed.getMaxTrackerCount(), TRACKER::nThreads, runTrekker, TRACKER::seed.getCount()); // Seeder is prepared for nThreads
         trackingFinished = true;
     });
 
@@ -776,12 +814,19 @@ bool Trekker::run(void* writer) {
 
         auto dispCount = [&](size_t& cumCnt, size_t cnt, std::string reason)->void {
             if (cnt > 0) {
-                size_t spaces = 34 - reason.length();
-                reason = "   " + reason + std::string(spaces,' ') + ": ";
+                reason.resize(std::max(reason.length(), size_t(34)), ' ');
+                reason = "   " + reason + ": ";
                 std::cout << preamble << reason << cnt << "\033[0m" << std::endl; 
                 lineCount++;
                 cumCnt += cnt;
             }
+        };
+
+        auto dispHarp = [&](int level, size_t cnt)->void {
+            dispCount(discard, cnt, "Discarded by HARP L" + std::to_string(level));
+            size_t ignored = 0; // Already counted above
+            for (const auto& rule : TRACKER::harp.getUsedRules())
+                if (rule.level == level) dispCount(ignored, TRACKER::trackerLogger.log_discard_HARP_RULE[rule.no].load(), "   rule " + std::to_string(rule.no) + " (" + rule.name + ")");
         };
 
         auto printReport = [&]()->void {
@@ -806,6 +851,15 @@ bool Trekker::run(void* writer) {
             dispCount(discard,  TRACKER::trackerLogger.log_discard_CANT_MEET_STOP_CONDITION.load(),             "Can't meet stop condition");
             dispCount(discard,  TRACKER::trackerLogger.log_discard_ENDED_INSIDE_DISCARD_ROI.load(),             "Ended inside discard region");
             dispCount(discard,  TRACKER::trackerLogger.log_discard_REACHED_TIME_LIMIT.load(),                   "Reached time limit");
+            dispHarp (1,        TRACKER::trackerLogger.log_discard_HARP_L1.load());
+            dispHarp (2,        TRACKER::trackerLogger.log_discard_HARP_L2.load());
+            dispHarp (3,        TRACKER::trackerLogger.log_discard_HARP_L3.load());
+            dispHarp (4,        TRACKER::trackerLogger.log_discard_HARP_L4.load());
+            dispHarp (5,        TRACKER::trackerLogger.log_discard_HARP_L5.load());
+            dispHarp (6,        TRACKER::trackerLogger.log_discard_HARP_L6.load());
+            dispHarp (7,        TRACKER::trackerLogger.log_discard_HARP_L7.load());
+            dispHarp (8,        TRACKER::trackerLogger.log_discard_HARP_L8.load());
+            dispCount(discard,  TRACKER::trackerLogger.log_discard_HARP_UNKEEP.load(),                          "Discarded by HARP unkeep");
 
             std::cout << preamble << "Fail report" << "\033[0m" << std::endl; lineCount++;
             dispCount(fail,     TRACKER::trackerLogger.log_failed_BY_THE_ALGORITHM_AT_INITIALIZATION.load(),    "Initialization at the seed failed");
@@ -825,15 +879,17 @@ bool Trekker::run(void* writer) {
 
 
         // MTRUN resets FINISHEDTASKCOUNT when it starts. It must not be reset here, since tracking is already running.
+        bool isLastReport;
         do
         {
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
 
+            isLastReport = trackingFinished;    // Checked before printing, so that the last report has the final numbers
             printReport();
 
             if(!TRACKER::isWithinTimeLimits()) MT::FINISHEDTASKCOUNT().store(TRACKER::seed.getMaxTrackerCount());
     
-        } while (!trackingFinished);
+        } while (!isLastReport);
 
         std::cout << std::endl;
 

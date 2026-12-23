@@ -51,6 +51,10 @@ namespace NIBR
         // or to correctly iterate point data fields.
         std::vector<int> streamlineLengths_; 
 
+        // Empty streamlines are not written, but fields have values for all the streamlines
+        size_t              inputStreamlineCount_ = 0;
+        std::vector<size_t> writtenIndices_;            // Input index of each written streamline
+
         
         void writeMainHeaderPlaceholders();
         bool openTemporaryFiles();

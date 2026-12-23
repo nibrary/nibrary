@@ -91,6 +91,8 @@ namespace NIBR
 		std::vector<std::vector<float>>* data{NULL};
 		int                              uniqueId{0}; 						// This is assigned internally when rule is added using pathwayAdd
 		Surface*                         surfSrc{NULL};
+		Image<int8_t>*                   imgMaskSrc{NULL};					// img_mask_src, used instead of reading imageMaskSource. Values are 0 or 1. The pathway deletes it.
+		Image<int>*                      imgLabelSrc{NULL};					// img_label_src, used instead of reading imageLabelSource. The pathway deletes it.
 	};
 
 }

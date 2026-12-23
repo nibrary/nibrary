@@ -223,14 +223,14 @@ NIBR::SurfaceField NIBR::Surface::readFreesurferLabel(std::string filePath) {
     std::fscanf(input,"%d\n",&N);
 
     int** data = new int*[nv]; // label data
-    for (int n=0; n<nv; n++) data[n]=new int();
+    for (int n=0; n<nv; n++) data[n]=new int[1]();
 
     for (int n=0; n<N; n++) {
         int index = -1;
         std::fscanf(input,"%d  %*f  %*f  %*f %*f\n",&index);
         if ((index < 0) || (index >= nv)) {
             disp(MSG_ERROR,"Label file does not match the surface mesh: %s", filePath.c_str());
-            for (int i=0; i<nv; i++) delete data[i];
+            for (int i=0; i<nv; i++) delete[] data[i];
             delete[] data;
             fclose(input);
             return label;

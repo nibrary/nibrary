@@ -299,7 +299,7 @@ namespace NIBR
 
         out->create(inp->numberOfDimensions, imgDims, pixDims, ijk2xyz, true);
         
-        memset(out->data, padVal, sizeof(T)*out->numel);
+        std::fill(out->data, out->data + out->numel, padVal);
         
         if (out->numberOfDimensions==3) {
             for (int64_t i = 0; i < inp->imgDims[0]; i++)

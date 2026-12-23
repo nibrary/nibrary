@@ -95,6 +95,9 @@ Streamline NIBR::resampleStreamline_withStepSize(const Streamline& streamline, f
     if (step<=0)
         return Streamline();
 
+    if (streamline.size()<2) // Nothing to resample
+        return streamline;
+
     auto  lenVec = getStreamlineLength_hermiteWithSpeed(streamline, SPEEDINTERVAL);
     int   N      = lenVec.back()/step;
     float res    = lenVec.back() - float(N) * step;
@@ -113,9 +116,15 @@ Streamline NIBR::resampleStreamline_withStepCount(const Streamline& streamline, 
 
     if (N<2)
         return Streamline();
+
+    if (streamline.size()<2) // Nothing to resample
+        return streamline;
     
     auto lenVec = getStreamlineLength_hermiteWithSpeed(streamline, SPEEDINTERVAL);
     float step  = lenVec.back()/float(N-1);
+
+    if (step<=0) // All points are the same
+        return Streamline(N, streamline.front());
 
     return runStreamlineResampler(streamline, lenVec, N, step, 0);
 

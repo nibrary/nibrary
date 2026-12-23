@@ -155,6 +155,8 @@ bool NIBR::FOD_Image::read() {
     float* ddata = new float[nnt*voxCnt]();
     int    shNum = sh->getCoeffCount();
 
+    maxAmp.assign(voxCnt, 0.0f);
+
     auto loadingTask = [&](const NIBR::MT::TASK& task)->void {
         
         // Get voxel subscripts
@@ -162,6 +164,7 @@ bool NIBR::FOD_Image::read() {
 
         // Get voxel values
         float *FOD = new float[shNum];
+        float& highest = maxAmp[sub[0] + (sub[1] + sub[2]*imgDims[1])*imgDims[0]];
         
         if (isspheresliced==false) {
             for (int t=0; t<shNum; t++)
@@ -178,11 +181,13 @@ bool NIBR::FOD_Image::read() {
             for (int64_t t=0; t<nnt; t++) {
                 float dir[3] = {discVolSphCoords[t][0],discVolSphCoords[t][1],discVolSphCoords[t][2]};
                 ddata[t + sub[0]*nnt + sub[1]*nnt*imgDims[0] + sub[2]*nnt*imgDims[0]*imgDims[1]] = sh->toSF(FOD,dir);
+                highest = std::max(highest, ddata[t + sub[0]*nnt + sub[1]*nnt*imgDims[0] + sub[2]*nnt*imgDims[0]*imgDims[1]]);
             }
         } else {
             for (int64_t t=0; t<nnt; t++) {
                 ddata[t + sub[0]*nnt + sub[1]*nnt*imgDims[0] + sub[2]*nnt*imgDims[0]*imgDims[1]] = FOD[t];
             }
+            highest = FLT_MAX; // Not known without discretization. Only the empty voxels are 0.
         }
  
         delete[] FOD;
@@ -215,6 +220,31 @@ bool NIBR::FOD_Image::read() {
     }
 
     return true;
+}
+
+float NIBR::FOD_Image::getMaxFODamp(float *p, float radius) {
+
+    float ijk[3];
+    to_ijk(p,ijk);
+    radius /= smallestPixDim;
+
+    // All the voxels that can be used by linear interpolation
+    int64_t beg[3], end[3];
+    float   out = 0;
+    for (int n=0; n<3; n++) {
+        beg[n] = std::floor(ijk[n]-radius);
+        end[n] = std::floor(ijk[n]+radius) + 1;
+        if ((beg[n] < 0) || (end[n] >= imgDims[n])) out = std::max(out,outsideVal);
+        beg[n] = std::max(beg[n],int64_t(0));
+        end[n] = std::min(end[n],imgDims[n]-1);
+    }
+
+    for (int64_t k=beg[2]; k<=end[2]; k++)
+        for (int64_t j=beg[1]; j<=end[1]; j++)
+            for (int64_t i=beg[0]; i<=end[0]; i++)
+                out = std::max(out,maxAmp[i + (j + k*imgDims[1])*imgDims[0]]);
+
+    return out;
 }
 
 float NIBR::FOD_Image::ampWithDiscretizationON(float *p, float* tan) {

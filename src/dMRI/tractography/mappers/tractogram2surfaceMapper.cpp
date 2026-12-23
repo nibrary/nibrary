@@ -1,6 +1,7 @@
 #include "dMRI/tractography/mappers/tractogram2surfaceMapper.h"
 #include "math/gaussian.h"
 #include "surface/surface_operators.h"
+#include <algorithm>
 
 using namespace NIBR;
 
@@ -41,6 +42,9 @@ void NIBR::tractogram2surfaceMapper(NIBR::TractogramReader* tractogram, NIBR::Su
         NIBR::LineSegment seg;
         seg.id = streamlineId;
 
+        // A triangle can be in several voxels, but a segment crosses it only once
+        std::vector<int> crossedFaces;
+
         auto addToMap=[&]()->void{
             for (auto f : surfaceGrid[A[0]][A[1]][A[2]]) {
 
@@ -48,7 +52,8 @@ void NIBR::tractogram2surfaceMapper(NIBR::TractogramReader* tractogram, NIBR::Su
                 double distanceToIntersection;
                 float angle = findSegmentTriangleIntersection(surf, f, seg.beg, seg.end, &pointOfIntersection[0], &distanceToIntersection);
                 
-                if (angle>0) {
+                if ((angle>0) && (std::find(crossedFaces.begin(),crossedFaces.end(),f) == crossedFaces.end())) {
+                    crossedFaces.push_back(f);
                     streamline2faceMap tmp;
                     tmp.index  = seg.id;
                     tmp.dir[0] = seg.dir[0];
@@ -75,6 +80,7 @@ void NIBR::tractogram2surfaceMapper(NIBR::TractogramReader* tractogram, NIBR::Su
 
             // End of segment in real and image space
             img.to_ijk(streamline[i+1].data(),p1);
+            crossedFaces.clear();
             seg.beg = streamline[i].data();
             seg.end = streamline[i+1].data();
             for (int m=0;m<3;m++) {

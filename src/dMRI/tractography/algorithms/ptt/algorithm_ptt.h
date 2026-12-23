@@ -2,6 +2,7 @@
 
 #include "base/nibr.h"
 #include "base/vectorOperations.h"
+#include <cmath>
 #include "../tractographyAlgorithm.h"
 
 namespace NIBR {
@@ -54,6 +55,8 @@ private:
 	PTF *initial_curve;
 
 	void 					fetchParams(float *p);
+	float 					applyExponent(float support) const {return (dataSupportExponent == 1.0f) ? support : std::pow(support,dataSupportExponent);} // std::pow is slow
+	bool 					canStartAt(float *p);
 	void 	 				estimatePosteriorMax();
 	Propagation_Decision 	rejectionSample();
 	Propagation_Decision 	sampleFromCDF();
@@ -64,9 +67,6 @@ private:
 
 	std::vector<float> cdfVertVal; // Data support for each vertex of the k1-k2 disc
 	std::vector<float> cdf;        // The cumulative distribution function (evaluated on faces)	
-
-	// This tracker's parameters
-	bool                        parametersAreReady{false};
 
 };
 

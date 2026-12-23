@@ -23,7 +23,9 @@ Surface makeSphere(float* center, float radius, int radialSegments)
     std::vector<std::vector<float>> verts;
     std::vector<std::vector<int>>   faces;
 
-    for (int s = 0; s <= stacks; ++s) {
+    // Each pole has a single vertex, and there are rings of vertices between them
+    verts.push_back({center[0], center[1], center[2] + radius});
+    for (int s = 1; s < stacks; ++s) {
         float phi = PI * float(s) / float(stacks);
         float sinp = std::sin(phi);
         float cosp = std::cos(phi);
@@ -35,28 +37,30 @@ Surface makeSphere(float* center, float radius, int radialSegments)
             verts.push_back({x, y, z});
         }
     }
+    verts.push_back({center[0], center[1], center[2] - radius});
+
+    const int top    = 0;
+    const int bottom = int(verts.size()) - 1;
+    auto ring = [&](int s, int t)->int { return 1 + (s - 1) * slices + t; };
 
     // faces
-    for (int s = 0; s < stacks; ++s) {
-        for (int t = 0; t < slices; ++t) {
-            int nextT = (t + 1) % slices;
-            int a = s * slices + t;
-            int b = (s + 1) * slices + t;
-            int c = (s + 1) * slices + nextT;
-            int d = s * slices + nextT;
+    for (int t = 0; t < slices; ++t) {
 
-            if (s == 0) {
-                // top cap triangles (degenerate handling: top stack is single ring; triangles from top)
-                faces.push_back({a, b, c});
-            } else if (s + 1 == stacks) {
-                // bottom cap triangles
-                faces.push_back({a, b, d});
-            } else {
-                // quad -> two triangles
-                faces.push_back({a, b, d});
-                faces.push_back({b, c, d});
-            }
+        int nextT = (t + 1) % slices;
+
+        faces.push_back({top, ring(1, t), ring(1, nextT)});
+
+        for (int s = 1; s < stacks - 1; ++s) {
+            int a = ring(s,     t);
+            int b = ring(s + 1, t);
+            int c = ring(s + 1, nextT);
+            int d = ring(s,     nextT);
+            // quad -> two triangles
+            faces.push_back({a, b, d});
+            faces.push_back({b, c, d});
         }
+
+        faces.push_back({ring(stacks - 1, t), bottom, ring(stacks - 1, nextT)});
     }
 
     // Surface ctor expects non-const refs

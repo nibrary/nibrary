@@ -44,6 +44,10 @@ namespace NIBR
         // Storing streamline lengths is still needed if field data is written from full arrays
         std::vector<int> streamlineLengths_;
 
+        // Empty streamlines are not written, but fields have values for all the streamlines
+        size_t              inputStreamlineCount_ = 0;
+        std::vector<size_t> writtenIndices_;            // Input index of each written streamline
+
         bool openTemporaryFiles();
         void closeTemporaryFiles(bool deleteFiles);
         bool appendAsciiFileContent(FILE* dest, const std::string& srcFilename);

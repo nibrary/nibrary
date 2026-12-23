@@ -1,4 +1,5 @@
 #include "pathway.h"
+#include "harp.h"
 
 using namespace NIBR;
 
@@ -50,12 +51,20 @@ void NIBR::Pathway::printLogger()
 
     auto dispCount = [&](size_t& cumCnt, size_t cnt, std::string reason)->void {
         if (cnt > 0) {
-            size_t spaces = 34 - reason.length();
-            reason = "   " + reason + std::string(spaces,' ') + ":";
+            reason.resize(std::max(reason.length(), size_t(34)), ' ');
+            reason = "   " + reason + ":";
             std::cout << preamble << reason << cnt << "\033[0m" << std::endl; 
             lineCount++;
             cumCnt += cnt;
         }
+    };
+
+    auto dispHarp = [&](int level, size_t cnt)->void {
+        dispCount(discard, cnt, "Discarded by HARP L" + std::to_string(level));
+        if (harp == NULL) return;
+        size_t ignored = 0; // Already counted above
+        for (const auto& rule : harp->getUsedRules())
+            if (rule.level == level) dispCount(ignored, pathwayLog.log_discard_HARP_RULE[rule.no].load(), "   rule " + std::to_string(rule.no) + " (" + rule.name + ")");
     };
 
     auto runTime = [&]()->int {
@@ -95,6 +104,15 @@ void NIBR::Pathway::printLogger()
         dispCount(discard,  pathwayLog.log_discard_SEED_NOT_FOUND.load(),                       "Seed not found");
         dispCount(discard,  pathwayLog.log_discard_DISCARD_SEED.load(),                         "Seed was discarded");
         dispCount(discard,  pathwayLog.log_discard_IMPROPER_SEED.load(),                        "Improper seed");
+        dispHarp (1,        pathwayLog.log_discard_HARP_L1.load());
+        dispHarp (2,        pathwayLog.log_discard_HARP_L2.load());
+        dispHarp (3,        pathwayLog.log_discard_HARP_L3.load());
+        dispHarp (4,        pathwayLog.log_discard_HARP_L4.load());
+        dispHarp (5,        pathwayLog.log_discard_HARP_L5.load());
+        dispHarp (6,        pathwayLog.log_discard_HARP_L6.load());
+        dispHarp (7,        pathwayLog.log_discard_HARP_L7.load());
+        dispHarp (8,        pathwayLog.log_discard_HARP_L8.load());
+        dispCount(discard,  pathwayLog.log_discard_HARP_UNKEEP.load(),                          "Discarded by HARP unkeep");
 
 
         std::cout << std::endl << preamble;
@@ -120,6 +138,81 @@ void NIBR::Pathway::printLogger()
 
 }
 
+// Returns the part of the streamline between begInd and endInd
+static Streamline cropStreamline(const Streamline& streamline, Walker* walker)
+{
+    // Reverse the begin and end indexes since walker preserves streamline direction
+    if(walker->endInd < walker->begInd) std::swap(walker->begInd,walker->endInd);
+
+    // No crop is needed
+    if ((walker->begInd == 0) && (walker->endInd == (streamline.size()-1)) ) return streamline;
+
+    Streamline out;
+
+    int   intBeg   = (int)walker->begInd;
+    float fractBeg = walker->begInd-intBeg;
+
+    int   intEnd   = (int)walker->endInd;
+    float fractEnd = walker->endInd-intEnd;
+
+    // disp(MSG_DEBUG,"wbeg - wend: %.6f - %.6f", walker->begInd, walker->endInd);
+    // disp(MSG_DEBUG,"ibeg - iend: %d - %d", intBeg, intEnd);
+    // disp(MSG_DEBUG,"fbeg - fend: %.6f - %.6f", fractBeg, fractEnd);
+
+    // Handle first point
+    if (fractBeg>0.0f) {
+        NIBR::Point3D p;
+        p[0] = streamline[intBeg][0] * (1 - fractBeg) + streamline[intBeg + 1][0] * (fractBeg);
+        p[1] = streamline[intBeg][1] * (1 - fractBeg) + streamline[intBeg + 1][1] * (fractBeg);
+        p[2] = streamline[intBeg][2] * (1 - fractBeg) + streamline[intBeg + 1][2] * (fractBeg);
+        out.emplace_back(p);
+        intBeg++;
+    }
+
+    // Handle middle points
+    for (int j=intBeg; j<=intEnd; j++) {
+        out.push_back({streamline[j][0],streamline[j][1],streamline[j][2]});
+    }
+
+    // Handle last point
+    if (fractEnd>0.0f) {
+        NIBR::Point3D p;
+        p[0] = streamline[intEnd][0] * (1 - fractEnd) + streamline[intEnd + 1][0] * (fractEnd);
+        p[1] = streamline[intEnd][1] * (1 - fractEnd) + streamline[intEnd + 1][1] * (fractEnd);
+        p[2] = streamline[intEnd][2] * (1 - fractEnd) + streamline[intEnd + 1][2] * (fractEnd);
+        out.emplace_back(p);
+    }
+
+    return out;
+}
+
+void NIBR::Pathway::applyHarp(Walker* walker, const Streamline* output)
+{
+    HarpResult result;
+
+    if (output != NULL) {
+        result = harp->evaluate(*output);
+    } else if ((walker->discardingReason == DISCARD_REGION_REACHED) || (walker->discardingReason == REQUIRED_ROI_NOT_MET)) {
+        // Most implausible streamlines are already discarded by the pathway rules of HARP. The last segment shows why.
+        const bool  hasEnded = (walker->discardingReason == REQUIRED_ROI_NOT_MET);
+        const auto& s        = walker->segment;
+        const float length   = hasEnded ? std::min(walker->segStopLength, s.len) : s.len;
+        Streamline  last;
+        last.push_back({s.beg[0], s.beg[1], s.beg[2]});
+        if (length > 0) last.push_back({s.beg[0] + s.dir[0]*length, s.beg[1] + s.dir[1]*length, s.beg[2] + s.dir[2]*length});
+        result = harp->evaluateUnfinished(last, hasEnded);
+        if (result.brokenRules.empty()) return;
+    } else {
+        return;
+    }
+
+    if (harp->isKept(result)) return;
+
+    walker->action           = DISCARD;
+    walker->discardingReason = result.isPlausible() ? DISCARDED_BY_HARP_UNKEEP : DiscardingReason(DISCARDED_BY_HARP_L1 + result.level - 1);
+    if (isLogging.load()) for (int no : result.brokenRules) pathwayLog.log_discard_HARP_RULE[no].fetch_add(1);
+}
+
 // Returns false and empty streamline if discarded, true and the output streamline if kept
 std::tuple<bool,NIBR::Streamline> NIBR::Pathway::apply(NIBR::Streamline& streamline)
 {
@@ -139,11 +232,18 @@ std::tuple<bool,NIBR::Streamline> NIBR::Pathway::apply(NIBR::Streamline& streaml
         // for (auto& p : streamline) {
         //     disp(MSG_DEBUG, "%.2f,%.2f,%.2f", p[0],p[1],p[2]);
         // }
+        if (harp && (walker->action == DISCARD)) applyHarp(walker, NULL);  // Before the seed is erased, because the last segment points to the streamline
         if (walker->seedInserted) {
             streamline.erase(streamline.begin() + walker->seedInd);
         }
     } else {
         seedlessProcess(walker);
+    }
+
+    Streamline out;
+    if (walker->action != DISCARD) {
+        out = cropStreamline(streamline, walker);
+        if (harp) applyHarp(walker, &out);
     }
 
     // disp(MSG_DEBUG,"streamline size after (possibly with added seed): %d", streamline.size());
@@ -210,6 +310,42 @@ std::tuple<bool,NIBR::Streamline> NIBR::Pathway::apply(NIBR::Streamline& streaml
                     disp(MSG_DEBUG, "Streamline: %d - IMPROPER_SEED", walker->ind);
                     pathwayLog.log_discard_IMPROPER_SEED.fetch_add(1);
                     break;
+                case DISCARDED_BY_HARP_L1:
+                    disp(MSG_DEBUG, "Streamline: %d - DISCARDED_BY_HARP_L1", walker->ind);
+                    pathwayLog.log_discard_HARP_L1.fetch_add(1);
+                    break;
+                case DISCARDED_BY_HARP_L2:
+                    disp(MSG_DEBUG, "Streamline: %d - DISCARDED_BY_HARP_L2", walker->ind);
+                    pathwayLog.log_discard_HARP_L2.fetch_add(1);
+                    break;
+                case DISCARDED_BY_HARP_L3:
+                    disp(MSG_DEBUG, "Streamline: %d - DISCARDED_BY_HARP_L3", walker->ind);
+                    pathwayLog.log_discard_HARP_L3.fetch_add(1);
+                    break;
+                case DISCARDED_BY_HARP_L4:
+                    disp(MSG_DEBUG, "Streamline: %d - DISCARDED_BY_HARP_L4", walker->ind);
+                    pathwayLog.log_discard_HARP_L4.fetch_add(1);
+                    break;
+                case DISCARDED_BY_HARP_L5:
+                    disp(MSG_DEBUG, "Streamline: %d - DISCARDED_BY_HARP_L5", walker->ind);
+                    pathwayLog.log_discard_HARP_L5.fetch_add(1);
+                    break;
+                case DISCARDED_BY_HARP_L6:
+                    disp(MSG_DEBUG, "Streamline: %d - DISCARDED_BY_HARP_L6", walker->ind);
+                    pathwayLog.log_discard_HARP_L6.fetch_add(1);
+                    break;
+                case DISCARDED_BY_HARP_L7:
+                    disp(MSG_DEBUG, "Streamline: %d - DISCARDED_BY_HARP_L7", walker->ind);
+                    pathwayLog.log_discard_HARP_L7.fetch_add(1);
+                    break;
+                case DISCARDED_BY_HARP_L8:
+                    disp(MSG_DEBUG, "Streamline: %d - DISCARDED_BY_HARP_L8", walker->ind);
+                    pathwayLog.log_discard_HARP_L8.fetch_add(1);
+                    break;
+                case DISCARDED_BY_HARP_UNKEEP:
+                    disp(MSG_DEBUG, "Streamline: %d - DISCARDED_BY_HARP_UNKEEP", walker->ind);
+                    pathwayLog.log_discard_HARP_UNKEEP.fetch_add(1);
+                    break;
                 default:
                     break;
             }
@@ -236,68 +372,9 @@ std::tuple<bool,NIBR::Streamline> NIBR::Pathway::apply(NIBR::Streamline& streaml
 
     }
 
-    // Prepare output
-
-    // Return the original streamline if discarded
-    if (walker->action == DISCARD) {
-        delete walker;
-        return {false,Streamline()};
-    }
-
-    // We will keep this streamline
-
-    // Reverse the begin and end indexes since walker preserves streamline direction
-    if(walker->endInd < walker->begInd) std::swap(walker->begInd,walker->endInd);
-
-    // Copy and return input streamline if no crop is needed
-    if ((walker->begInd == 0) && (walker->endInd == (streamline.size()-1)) ) {
-        delete walker;
-        return {true,streamline}; // same as input
-    }
-
-    // Crop and return input streamline
-    Streamline out;
-
-    // Reverse the begin and end indexes
-    if(walker->endInd < walker->begInd) std::swap(walker->begInd,walker->endInd);
-
-    int   intBeg   = (int)walker->begInd;
-    float fractBeg = walker->begInd-intBeg;
-
-    int   intEnd   = (int)walker->endInd;
-    float fractEnd = walker->endInd-intEnd;
-
-    // disp(MSG_DEBUG,"wbeg - wend: %.6f - %.6f", walker->begInd, walker->endInd);
-    // disp(MSG_DEBUG,"ibeg - iend: %d - %d", intBeg, intEnd);
-    // disp(MSG_DEBUG,"fbeg - fend: %.6f - %.6f", fractBeg, fractEnd);
-
-    // Handle first point
-    if (fractBeg>0.0f) {
-        NIBR::Point3D p;
-        p[0] = streamline[intBeg][0] * (1 - fractBeg) + streamline[intBeg + 1][0] * (fractBeg);
-        p[1] = streamline[intBeg][1] * (1 - fractBeg) + streamline[intBeg + 1][1] * (fractBeg);
-        p[2] = streamline[intBeg][2] * (1 - fractBeg) + streamline[intBeg + 1][2] * (fractBeg);
-        out.emplace_back(p);
-        intBeg++;
-    }
-
-    // Handle middle points
-    for (int j=intBeg; j<=intEnd; j++) {
-        out.push_back({streamline[j][0],streamline[j][1],streamline[j][2]});
-    }
-
-    // Handle last point
-    if (fractEnd>0.0f) {
-        NIBR::Point3D p;
-        p[0] = streamline[intEnd][0] * (1 - fractEnd) + streamline[intEnd + 1][0] * (fractEnd);
-        p[1] = streamline[intEnd][1] * (1 - fractEnd) + streamline[intEnd + 1][1] * (fractEnd);
-        p[2] = streamline[intEnd][2] * (1 - fractEnd) + streamline[intEnd + 1][2] * (fractEnd);
-        out.emplace_back(p);
-    }    
-
+    const bool isKept = (walker->action != DISCARD);
     delete walker;
-
-    return {true,out};
+    return {isKept, isKept ? std::move(out) : Streamline()};
 
 }
 

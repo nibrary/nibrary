@@ -36,7 +36,8 @@ public:
 
     bool update();
     void clear();
-    void reset() {seeder->reset();};
+    void reset() {if (seeder!=NULL) seeder->reset();};
+    void refresh();     // Must be called after rules are removed from the pathway, since the pathway owns the seeder
     void print();
 
     void setSeedCount  (long    _count) {sCount  =_count;   sHasDensity=false;}

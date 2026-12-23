@@ -91,6 +91,8 @@ void NIBR::Surface::init() {
     compVolume          = std::vector<double>();
     grid                = std::vector<std::vector<std::vector<std::vector<int>>>>();
     maskAndBoundary.clear();
+    distImage.clear();
+    distImage.shrink_to_fit();
     maskAndBoundary.setInterpolationMethod(NEAREST);
     enabledPointCheck   = false;
     pointCheckGridRes   = 0;
@@ -376,6 +378,7 @@ void NIBR::Surface::copyFrom(const Surface& obj)
     compVolume          = obj.compVolume;
     grid                = obj.grid;
     maskAndBoundary     = obj.maskAndBoundary;
+    distImage           = obj.distImage;
     maskAndBoundary.setInterpolationMethod(NEAREST);
     enabledPointCheck   = obj.enabledPointCheck;
     pointCheckGridRes   = obj.pointCheckGridRes;
@@ -392,6 +395,15 @@ void NIBR::Surface::copyFrom(const Surface& obj)
     boundaries              = obj.boundaries;
     boundaryLengths         = obj.boundaryLengths;
     boundaryAreas           = obj.boundaryAreas;
+
+    // Search trees can't be copied, but they are needed if the point check is enabled
+    if (enabledPointCheck) {
+        prepIglAABBTree();
+        if (!compClosedAndOpen.empty()) {
+            if (getClosedPart().nv > 0) getClosedPart().prepIglAABBTree();
+            if (getOpenPart().nv > 0)   getOpenPart().prepIglAABBTree();
+        }
+    }
 
 }
 
@@ -507,9 +519,7 @@ void Surface::reset() {
     manifoldOrNot       = MANIFOLDORNOT;
     interpretAs2D       = false;
 
-    V = Eigen::MatrixXd();
-    F = Eigen::MatrixXi();
-    AABB_tree = igl::AABB<Eigen::MatrixXd,3>();
+    clearIglVariables();
 
     centersOfFaces      = NULL;
     normalsOfFaces      = NULL;
@@ -533,6 +543,8 @@ void Surface::reset() {
     compVolume.clear();
     grid.clear();
     maskAndBoundary.clear();
+    distImage.clear();
+    distImage.shrink_to_fit();
     maskAndBoundary.setInterpolationMethod(NEAREST);
     enabledPointCheck = false;
     pointCheckGridRes = 0;
@@ -724,6 +736,15 @@ void NIBR::Surface::fromEigen() {
     // disp(MSG_DEBUG,"Done fromEigen()");
 }
 
+void NIBR::Surface::clearIglVariables() {
+    V         = Eigen::MatrixXd();
+    F         = Eigen::MatrixXi();
+    AABB_tree = igl::AABB<Eigen::MatrixXd,3>();
+    fwn_bvh.ut_solid_angle.clear(); // This can't be assigned
+    fwn_bvh.U = {};
+    fwn_bvh.F = {};
+}
+
 void NIBR::Surface::prepIglAABBTree() {
 
     // disp(MSG_DEBUG,"prepIglAABBTree()");
@@ -732,6 +753,8 @@ void NIBR::Surface::prepIglAABBTree() {
         // disp(MSG_DEBUG,"Done prepIglAABBTree()");
         return;
     }
+
+    if (nf < 1) return; // libigl can't handle empty surfaces
     
     toEigen();
 
@@ -805,9 +828,12 @@ void NIBR::Surface::calcNormalsOfFaces() {
         areasOfFaces[n] = norm * 0.5;
         area += areasOfFaces[n];
 
-        normalsOfFaces[n][0] /= norm;
-        normalsOfFaces[n][1] /= norm;
-        normalsOfFaces[n][2] /= norm;
+        // Faces with zero area don't have a normal. It is left as 0, so it doesn't turn the normals of the vertices into NAN.
+        if (norm > 0) {
+            normalsOfFaces[n][0] /= norm;
+            normalsOfFaces[n][1] /= norm;
+            normalsOfFaces[n][2] /= norm;
+        }
         
     }
     
@@ -817,6 +843,7 @@ void NIBR::Surface::flipNormalsOfFaces() {
     for (int n=0; n<nf; n++) {
         std::swap(faces[n][0],faces[n][2]);
     }
+    if (!enabledPointCheck) clearIglVariables(); // These have the previous faces
 }
 
 
@@ -868,7 +895,7 @@ void NIBR::Surface::calcNormalsOfVertices() {
     
     for (int n=0; n<nv; n++) {
         
-        normalsOfVertices[n]    = new float[3];
+        normalsOfVertices[n]    = new float[3]();
         
         for (std::set<int>::iterator it=neighboringFaces[n].begin(); it!=neighboringFaces[n].end(); ++it) {
             normalsOfVertices[n][0] += normalsOfFaces[*it][0];
@@ -883,7 +910,7 @@ void NIBR::Surface::calcNormalsOfVertices() {
             normalsOfVertices[n][2] /= s;
         }
         
-        normalize(normalsOfVertices[n]);
+        if (norm(normalsOfVertices[n]) > 0) normalize(normalsOfVertices[n]);
         
     }
     
@@ -905,6 +932,7 @@ void NIBR::Surface::applyAffineTransform(float** affT) {
         
         
     }
+    if (!enabledPointCheck) clearIglVariables(); // These have the previous vertices
     
 }
 

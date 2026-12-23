@@ -4,7 +4,26 @@
 
 using namespace NIBR;
 
+// Returns false if the data support can not reach the minimum for any candidate, because the FOD is too low around p.
+// This is much faster than testing the candidates.
+bool TrackWith_PTT::canStartAt(float* p) {
+
+	auto& params = TRACKER::params_ptt;
+
+	// Probes can have slightly more samples if these are not integers. 1.001 is for rounding errors.
+	const float ratio = 1.001f * std::ceil(probeQuality-1)/(probeQuality-1) * std::ceil(probeCount)/probeCount;
+	const float reach = (probeLength + probeRadius) * ratio;
+
+	if (std::pow(params.img_FOD->getMaxFODamp(p,reach)*ratio,dataSupportExponent) >= modMinDataSupport) return true;
+
+	// Superpeaks can support tracking where the FOD is low
+	return (params.img_peaks != NULL) && params.hasSuperbias(p,reach);
+
+}
+
 Propagation_Decision TrackWith_PTT::initialize() {
+
+	if (!canStartAt(curve->p)) return PROP_FAIL;
 
 	// Sample initial curve by rejection sampling
 	int   tries  	  = 0;
@@ -45,7 +64,7 @@ Propagation_Decision TrackWith_PTT::initialize() {
 
 			curve->getInitCandidate(trackingThread->seed_init_direction);
 
-			dataSupport = std::pow(curve->likelihood,dataSupportExponent);
+			dataSupport = applyExponent(curve->likelihood);
 
 			if (dataSupport > posteriorMax) {
 				failed = true;

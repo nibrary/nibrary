@@ -779,7 +779,7 @@ TractogramField NIBR::readTractogramField(TractogramReader& tractogram,std::stri
     return field;
 }
 
-TractogramField readTractogramField(TractogramReader& tractogram, std::string name, const std::vector<size_t>& indices)
+TractogramField NIBR::readTractogramField(TractogramReader& tractogram, std::string name, const std::vector<size_t>& indices)
 {
     // Efficiently read only the field data for the selected streamlines for given indices
     TractogramField field;

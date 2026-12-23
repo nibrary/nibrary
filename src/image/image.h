@@ -8,12 +8,14 @@
 #include "niftilib/nifti2/nifti2_io.h"
 #include "interpolation.h"
 #include "orientation.h"
+#include <algorithm>
 #include <cstdint>
 
 // The domain of image is 
 //    x = (-0.5 , Nx-0.5), i.e. the edges, -0.5 and Nx-0.5, are considered outside the image, and interpolation is done using std::round (std::round(-0.5)=-1,std::round(Nx-0.5)=Nx)
 //    y = (-0.5 , Ny-0.5)
 //    z = (-0.5 , Nz-0.5)
+// For linear interpolation, values are exact between 0 and Nx-1. They change linearly to the outside value from 0 to -1, and from Nx-1 to Nx.
 
 // Features:
 // 1. The indexing order of data can be changed by using the "indexData" function.
@@ -84,6 +86,7 @@ namespace NIBR
         float         dataScaler;
         float         dataOffset;
         DATATYPE      inputDataType;    // This is the input data type NOT the data type of this image.
+        bool          keepNaN{false};   // If false, NAN and infinite values become 0 when nifti images are read
         
         void          setFilePath(std::string _filePath) {filePath = _filePath; fileExtension = getFileExtension(_filePath);};
         void          setFilePath(const char* _filePath) {setFilePath(std::string(_filePath));};
@@ -116,6 +119,8 @@ namespace NIBR
         
         void          setOutsideVal(T _outsideVal) {outsideVal = _outsideVal;}
         T             getOutsideVal() {return outsideVal;}
+
+        void          setKeepNaN(bool _keepNaN) {keepNaN = _keepNaN;}   // Must be set before read()
         
         void          setInterpolationMethod(INTERPMETHOD _interpMethod);
         INTERPMETHOD  getInterpolationMethod() {return interpMethod;}
@@ -170,6 +175,9 @@ namespace NIBR
         T           operator()(int64_t i);
         T           operator()(int64_t i, int64_t j, int64_t k);
         void        operator()(int64_t i, int64_t j, int64_t k, T* out);
+
+        // Linear interpolation using only the voxels that are not NAN. Returns NAN if the closest voxel is NAN or outside the image. Use setKeepNaN(true) before reading the image.
+        float       interpIgnoringNaN(float *p);
         
         T*          at(int64_t i, int64_t j, int64_t k);
         T*          at(int64_t i, int64_t j, int64_t k, int64_t t);
@@ -321,6 +329,7 @@ namespace NIBR
         dataOffset          = img.dataOffset;
         memcpy(indexOrder,img.indexOrder,7*sizeof(int));
         inputDataType       = img.inputDataType;
+        keepNaN             = img.keepNaN;
         setInterpolationMethod(interpMethod);
 
         createFromTemplate(img,true);
@@ -337,6 +346,8 @@ namespace NIBR
 
     template<typename T>
     NIBR::Image<T>& NIBR::Image<T>::operator=(const Image<T>& img) {
+
+        if (this == &img) return *this;
 
         filePath            = img.filePath;
         fileExtension       = img.fileExtension;
@@ -363,6 +374,7 @@ namespace NIBR
         dataOffset          = img.dataOffset;
         memcpy(indexOrder,img.indexOrder,7*sizeof(int));
         inputDataType       = img.inputDataType;
+        keepNaN             = img.keepNaN;
         setInterpolationMethod(interpMethod);
 
         createFromTemplate(img,true);
@@ -450,6 +462,48 @@ namespace NIBR
     }
 
     template<typename T>
+    float Image<T>::interpIgnoringNaN(float *p) {
+
+        float ijk[3];
+        to_ijk(p,ijk);
+
+        int64_t nearest[3] = {int64_t(std::round(ijk[0])), int64_t(std::round(ijk[1])), int64_t(std::round(ijk[2]))};
+        if (!isInside(nearest) || !std::isfinite(float(data[sub2ind(nearest[0],nearest[1],nearest[2])]))) return NAN;
+
+        // Data offsets and weights of the lower and higher voxels along each axis. Weights are 0 outside the image.
+        int64_t offset[3][2];
+        float   weight[3][2];
+
+        for (int d = 0; d < 3; d++) {
+            const int64_t low  = std::floor(ijk[d]);
+            const float   frac = ijk[d] - low;
+            offset[d][0] =  low   *s2i[d];
+            offset[d][1] = (low+1)*s2i[d];
+            weight[d][0] = (low   >= 0)          ? 1.0f - frac : 0.0f;
+            weight[d][1] = (low+1 <  imgDims[d]) ? frac        : 0.0f;
+        }
+
+        float sum       = 0;
+        float weightSum = 0;
+
+        for (int n = 0; n < 8; n++) {
+
+            const int   i = n & 1, j = (n >> 1) & 1, k = n >> 2;
+            const float w = weight[0][i]*weight[1][j]*weight[2][k];
+            if (w <= 0) continue;
+
+            const float val = data[offset[0][i] + offset[1][j] + offset[2][k]];
+            if (!std::isfinite(val)) continue;
+
+            sum       += w*val;
+            weightSum += w;
+
+        }
+
+        return (weightSum > 0) ? sum/weightSum : NAN;
+    }
+
+    template<typename T>
     T* Image<T>::at(int64_t i, int64_t j, int64_t k) {
         return ((i<0) || (j<0) || (k<0) || (i>=imgDims[0]) || (j>=imgDims[1]) || (k>=imgDims[2])) ? NULL : data + i*s2i[0] + j*s2i[1] + k*s2i[2];
     }
@@ -469,9 +523,15 @@ namespace NIBR
     template<typename T>
     void   Image<T>::operator()(int64_t i, int64_t j, int64_t k, T* out) {
         if ((i<0) || (j<0) || (k<0) || (i>=imgDims[0]) || (j>=imgDims[1]) || (k>=imgDims[2]))
-            memset(out,outsideVal,valCnt*sizeof(T));
-        else
-            out = data + i*s2i[0] + j*s2i[1] + k*s2i[2];
+            std::fill_n(out,valCnt,outsideVal);
+        else {
+            const T* vox = data + i*s2i[0] + j*s2i[1] + k*s2i[2];
+            for (int64_t o=0; o<imgDims[6]; o++)
+                for (int64_t n=0; n<imgDims[5]; n++)
+                    for (int64_t m=0; m<imgDims[4]; m++)
+                        for (int64_t l=0; l<imgDims[3]; l++)
+                            *out++ = vox[l*s2i[3] + m*s2i[4] + n*s2i[5] + o*s2i[6]];
+        }
     }
 
     template<typename T>

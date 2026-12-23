@@ -6,7 +6,7 @@
 #include "base/dataTypeHandler.h"
 #include "dMRI/tractography/io/tractogramReader.h"
 
-using namespace NIBR;
+
 
 namespace NIBR
 {
@@ -51,14 +51,15 @@ namespace NIBR
 }
 
 
+
 template<class T>
-void clearFieldWrapper(TractogramField& field,TractogramReader& tractogram) {    
+void clearFieldWrapper(NIBR::TractogramField& field,NIBR::TractogramReader& tractogram) {    
 
     const auto& cumLen  = tractogram.getNumberOfPoints();
 
     if (field.data != NULL) {
 
-        if (field.owner == POINT_OWNER) {
+        if (field.owner == NIBR::POINT_OWNER) {
 
             T*** toDel = reinterpret_cast<T***>(field.data);
 
@@ -76,7 +77,7 @@ void clearFieldWrapper(TractogramField& field,TractogramReader& tractogram) {
 
         }
 
-        if (field.owner == STREAMLINE_OWNER) {
+        if (field.owner == NIBR::STREAMLINE_OWNER) {
 
             T** toDel = reinterpret_cast<T**>(field.data);
 
@@ -90,20 +91,20 @@ void clearFieldWrapper(TractogramField& field,TractogramReader& tractogram) {
 
     }
 
-    field.owner     = POINT_OWNER;
+    field.owner     = NIBR::POINT_OWNER;
     field.name      = "";
-    field.datatype  = UNKNOWN_DT;
+    field.datatype  = NIBR::UNKNOWN_DT;
     field.dimension = 0;
     field.data      = NULL;
 
 }
 
 template<class T>
-void clearFieldWrapper(TractogramField& field, Tractogram& tractogram) {    
+void clearFieldWrapper(NIBR::TractogramField& field, NIBR::Tractogram& tractogram) {    
 
     if (field.data != NULL) {
 
-        if (field.owner == POINT_OWNER) {
+        if (field.owner == NIBR::POINT_OWNER) {
 
             T*** toDel = reinterpret_cast<T***>(field.data);
 
@@ -118,7 +119,7 @@ void clearFieldWrapper(TractogramField& field, Tractogram& tractogram) {
 
         }
 
-        if (field.owner == STREAMLINE_OWNER) {
+        if (field.owner == NIBR::STREAMLINE_OWNER) {
 
             T** toDel = reinterpret_cast<T**>(field.data);
 
@@ -132,22 +133,22 @@ void clearFieldWrapper(TractogramField& field, Tractogram& tractogram) {
 
     }
 
-    field.owner     = POINT_OWNER;
+    field.owner     = NIBR::POINT_OWNER;
     field.name      = "";
-    field.datatype  = UNKNOWN_DT;
+    field.datatype  = NIBR::UNKNOWN_DT;
     field.dimension = 0;
     field.data      = NULL;
 
 }
 
 template<class T>
-void clearFieldWrapper(TractogramField& field,TractogramReader& tractogram, const std::vector<size_t>& indices) {
+void clearFieldWrapper(NIBR::TractogramField& field, NIBR::TractogramReader& tractogram, const std::vector<size_t>& indices) {
 
     const auto& cumLen  = tractogram.getNumberOfPoints();
 
     if (field.data != NULL) {
 
-        if (field.owner == POINT_OWNER) {
+        if (field.owner == NIBR::POINT_OWNER) {
 
             T*** toDel = reinterpret_cast<T***>(field.data);
 
@@ -164,7 +165,7 @@ void clearFieldWrapper(TractogramField& field,TractogramReader& tractogram, cons
 
         }
 
-        if (field.owner == STREAMLINE_OWNER) {
+        if (field.owner == NIBR::STREAMLINE_OWNER) {
 
             T** toDel = reinterpret_cast<T**>(field.data);
 
@@ -178,20 +179,20 @@ void clearFieldWrapper(TractogramField& field,TractogramReader& tractogram, cons
 
     }
 
-    field.owner     = POINT_OWNER;
+    field.owner     = NIBR::POINT_OWNER;
     field.name      = "";
-    field.datatype  = UNKNOWN_DT;
+    field.datatype  = NIBR::UNKNOWN_DT;
     field.dimension = 0;
     field.data      = NULL;
 
 }
 
 template<class T>
-void clearFieldWrapper(TractogramField& field, Tractogram& tractogram, const std::vector<size_t>& indices) {
+void clearFieldWrapper(NIBR::TractogramField& field, NIBR::Tractogram& tractogram, const std::vector<size_t>& indices) {
 
     if (field.data != NULL) {
 
-        if (field.owner == POINT_OWNER) {
+        if (field.owner == NIBR::POINT_OWNER) {
 
             T*** toDel = reinterpret_cast<T***>(field.data);
 
@@ -207,7 +208,7 @@ void clearFieldWrapper(TractogramField& field, Tractogram& tractogram, const std
 
         }
 
-        if (field.owner == STREAMLINE_OWNER) {
+        if (field.owner == NIBR::STREAMLINE_OWNER) {
 
             T** toDel = reinterpret_cast<T**>(field.data);
 
@@ -221,16 +222,16 @@ void clearFieldWrapper(TractogramField& field, Tractogram& tractogram, const std
 
     }
 
-    field.owner     = POINT_OWNER;
+    field.owner     = NIBR::POINT_OWNER;
     field.name      = "";
-    field.datatype  = UNKNOWN_DT;
+    field.datatype  = NIBR::UNKNOWN_DT;
     field.dimension = 0;
     field.data      = NULL;
 
 }
 
 template<typename T>
-TractogramField NIBR::makeTractogramFieldFromVector(TractogramReader& tractogram, std::string name, const std::vector<T>& dataVec) {
+NIBR::TractogramField NIBR::makeTractogramFieldFromVector(TractogramReader& tractogram, std::string name, const std::vector<T>& dataVec) {
 
     TractogramField field;
     field.name = name;

@@ -24,17 +24,10 @@ typedef enum {
     cfs[2]      = cor_ijk[2] - ijk[2]; \
     if ( cor_ijk[0]>0 && cor_ijk[1]>0 && cor_ijk[2]>0 && cor_ijk[0]<imgDims[0] && cor_ijk[1]<imgDims[1] && cor_ijk[2]<imgDims[2] ) \
         typeVal = CUDA_INTERP_INSIDE; \
-    else if ( cor_ijk[0]<0 || cor_ijk[1]<0 || cor_ijk[2]<0 || cor_ijk[0]>imgDims[0] || cor_ijk[1]>imgDims[1] || cor_ijk[2]>imgDims[2] ) \
+    else if ( !(ijk[0]>=-1.0f) || !(ijk[1]>=-1.0f) || !(ijk[2]>=-1.0f) || cor_ijk[0]<0 || cor_ijk[1]<0 || cor_ijk[2]<0 || cor_ijk[0]>imgDims[0] || cor_ijk[1]>imgDims[1] || cor_ijk[2]>imgDims[2] ) \
         typeVal = CUDA_INTERP_OUTSIDE; \
-    else { \
-        if (cfs[0]>1) cfs[0] -= 1.0f; \
-        if (cfs[1]>1) cfs[1] -= 1.0f; \
-        if (cfs[2]>1) cfs[2] -= 1.0f; \
-        if (cfs[0]<0) cfs[0] += 1.0f; \
-        if (cfs[1]<0) cfs[1] += 1.0f; \
-        if (cfs[2]<0) cfs[2] += 1.0f; \
-        typeVal = CUDA_INTERP_BOUNDARY; \
-    }
+    else \
+        typeVal = CUDA_INTERP_BOUNDARY;
 // ============================== //
 
 namespace NIBR

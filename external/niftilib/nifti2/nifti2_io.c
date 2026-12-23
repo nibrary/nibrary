@@ -3794,6 +3794,12 @@ char * nifti_findimgname(const char* fname , int nifti_type)
    /* check input file(s) for sanity */
    if( !nifti_validfilename(fname) ) return NULL;
 
+   /* nibrary: if fname itself is an image file that exists, then use it. Otherwise
+      the search below reads the data of x.nii for x.nii.gz, if both files exist. */
+   ext = nifti_find_file_extension(fname);
+   if( ext && (fileext_n_compare(ext,".nii",4) == 0 || fileext_n_compare(ext,".img",4) == 0)
+           && nifti_fileexists(fname) ) return nifti_strdup(fname);
+
    basename =  nifti_makebasename(fname);
    imgname = (char *)calloc(sizeof(char),strlen(basename)+8);
    if( !imgname ){
@@ -3803,7 +3809,6 @@ char * nifti_findimgname(const char* fname , int nifti_type)
    }
 
    /* if we are looking for uppercase, apply the fact now */
-   ext = nifti_find_file_extension(fname);
    if( ext && is_uppercase(ext) ) {
       make_uppercase(elist[0]);
       make_uppercase(elist[1]);

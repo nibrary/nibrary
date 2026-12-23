@@ -6,7 +6,7 @@
 #include "math/sphericalFunctions.h"
 #include "dMRI/tractography/mappers/tractogram2imageMapper.h"
 
-using namespace NIBR::SF;
+
 
 namespace NIBR 
 {

@@ -5,6 +5,7 @@
 #include "../algorithms/ptt/algorithm_ptt_params.h"
 #include "../seed/seed.h"
 #include "../pathway/pathway.h"
+#include "../pathway/harp.h"
 #include "../io/tractogramField.h"
 
 #define DEFAULT_IDLETIMELIMIT 120 // If not streamline is computed in the last 120 sec idleTimeLimitReached will be set to true
@@ -23,12 +24,14 @@ extern Seed            seed;
 extern bool            saveSeedIndex;
 extern Pathway 		   pw;
 extern Params_PTT      params_ptt;
+extern Harp            harp;                 // Used if it is ready
 
 // Derived parameters
 extern Tractogram                                   tractogram;
 extern std::vector<int>                             streamlineLength;
 extern std::vector<int>                             seedIndex;
 extern TractogramField                              seedIndexField;
+extern std::vector<HarpLabel>                       harpLabels;           // Label of each streamline. Empty if HARP is not used.
 extern std::chrono::steady_clock::time_point        initTime;
 extern std::chrono::steady_clock::time_point        lastTime;
 extern bool                                         runtimeLimitReached;  // time passed since the TRACKER was initialized or reset
@@ -53,6 +56,16 @@ struct Logger {
     std::atomic<std::size_t> log_discard_CANT_MEET_STOP_CONDITION{0};
     std::atomic<std::size_t> log_discard_ENDED_INSIDE_DISCARD_ROI{0};
     std::atomic<std::size_t> log_discard_REACHED_TIME_LIMIT{0};
+    std::atomic<std::size_t> log_discard_HARP_L1{0};
+    std::atomic<std::size_t> log_discard_HARP_L2{0};
+    std::atomic<std::size_t> log_discard_HARP_L3{0};
+    std::atomic<std::size_t> log_discard_HARP_L4{0};
+    std::atomic<std::size_t> log_discard_HARP_L5{0};
+    std::atomic<std::size_t> log_discard_HARP_L6{0};
+    std::atomic<std::size_t> log_discard_HARP_L7{0};
+    std::atomic<std::size_t> log_discard_HARP_L8{0};
+    std::atomic<std::size_t> log_discard_HARP_UNKEEP{0};
+    std::atomic<std::size_t> log_discard_HARP_RULE[HARP_RULE_LIMIT]{};    // For each rule number. Streamlines can break several rules.
 
     std::atomic<std::size_t> log_failed_UNKNOWN_REASON{0};
     std::atomic<std::size_t> log_failed_BY_THE_ALGORITHM_AT_INITIALIZATION{0};
@@ -65,12 +78,14 @@ extern Logger trackerLogger;
 
 
 
-Tractogram&         getTractogram();
-Logger&             getLogger();
-TractogramField&    getSeedIndexField();
-Seed&               getSeed();
-Pathway&            getPathway();
-Params_PTT&         getParamsPTT();
+Tractogram&             getTractogram();
+Logger&                 getLogger();
+TractogramField&        getSeedIndexField();
+Seed&                   getSeed();
+Pathway&                getPathway();
+Params_PTT&             getParamsPTT();
+Harp&                   getHarp();
+std::vector<HarpLabel>& getHarpLabels();    // Same order as the streamlines
 
 int  runTime();
 int  idleTime();

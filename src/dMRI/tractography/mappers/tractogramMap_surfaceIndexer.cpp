@@ -16,7 +16,7 @@ void NIBR::index2surface(TractogramReader& tractogram, Surface& surf, float sigm
     positions.resize(tractogram.numberOfStreamlines+1); // Also add end of file, which is handy when reading between pos[n] pos[n+1]
 
     disp(MSG_DETAIL,"Reading surface mesh");
-    surf.readMesh();
+    if (surf.vertices==NULL) surf.readMesh();
 
     disp(MSG_DETAIL,"Computing neigboring vertices");
     surf.getNeighboringVertices();

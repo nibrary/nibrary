@@ -4,8 +4,6 @@
 #include "surface/surface.h"
 
 
-using namespace NIBR;
-
 namespace NIBR {    
 
     // Functions using geogram
@@ -58,6 +56,7 @@ namespace NIBR {
 
     void surfaceFieldThreshold(Surface *surf, SurfaceField* field, int   loVal, int   hiVal);
     void surfaceFieldThreshold(Surface *surf, SurfaceField* field, float loVal, float hiVal);
+    void surfaceFieldMatchLabels(Surface *surf, SurfaceField* field, const std::vector<int>& labels); // Sets integer fields to 1 where they have one of the labels, and to 0 elsewhere
 
     SurfaceField makeDiscMask(Surface* surf, float x, float y, float z, float r);
     
@@ -68,6 +67,7 @@ namespace NIBR {
 
     void selectVertices(Surface* outSurf, Surface* surf, SurfaceField* mask);
     void selectVertices(Surface* outSurf, Surface* surf, SurfaceField* mask, int label);
+    void selectVerticesByLabels(Surface* outSurf, Surface* surf, SurfaceField* mask, const std::vector<int>& labels);
 
     bool shiftVerticesBetweenSurfaces(Surface* out, Surface* s1, Surface* s2, float shift);
     

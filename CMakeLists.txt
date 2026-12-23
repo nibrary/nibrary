@@ -24,6 +24,7 @@ option(ENABLE_CUDA              "Enable CUDA functions"                 OFF)
 option(BUILD_DCM2NIIX           "Build dcm2niix"                        ON)
 option(ENABLE_AUTOENCODER       "Enable autoencoder features. Requires Torch"   OFF)
 option(BUILD_NATIVE             "Build with -march=native optimization" ON)
+option(BUILD_TESTS              "Build unit tests"                      OFF)
 
 # Using C++17 standard
 set(CMAKE_CXX_STANDARD 17)
@@ -254,6 +255,13 @@ elseif (CMAKE_SYSTEM_NAME STREQUAL "Windows")
 
 else()
     message(FATAL_ERROR ">> Nibrary::This operating system is not supported")
+endif()
+
+# Unit tests
+if (BUILD_TESTS)
+    message(STATUS ">> Nibrary::Building unit tests")
+    enable_testing()
+    add_subdirectory(tests)
 endif()
 
 install(TARGETS ${libNibrary} LIBRARY DESTINATION lib/${nibrary} ARCHIVE DESTINATION lib/${nibrary})

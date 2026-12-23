@@ -376,15 +376,17 @@ bool NIBR::areFilesIdentical(const std::string& fileName1, const std::string& fi
     std::vector<char> buffer2(bufferSize);
 
     // Read and compare the files in chunks
-    while (file1.read(buffer1.data(), bufferSize) && file2.read(buffer2.data(), bufferSize)) {
-        if (std::memcmp(buffer1.data(), buffer2.data(), bufferSize) != 0) {
+    while (true) {
+
+        // Both files have to be read in each step. The last chunk is usually smaller than the buffer.
+        file1.read(buffer1.data(), bufferSize);
+        file2.read(buffer2.data(), bufferSize);
+
+        if (file1.gcount() != file2.gcount() || std::memcmp(buffer1.data(), buffer2.data(), file1.gcount()) != 0) {
             return false;
         }
-    }
 
-    // After the loop, check the number of bytes read in the last read operation
-    if (file1.gcount() != file2.gcount() || std::memcmp(buffer1.data(), buffer2.data(), file1.gcount()) != 0) {
-        return false;
+        if (!file1 || !file2) break;
     }
 
     // If all chunks are identical, the files are identical

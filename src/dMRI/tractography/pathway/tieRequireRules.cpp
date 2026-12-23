@@ -22,8 +22,7 @@ NIBR::Walker *NIBR::Pathway::tieRequireRules(float* p, NIBR::Walker *w)
 			if ((it->side == side_A) && (it->type == req_end_inside))
 			{
 
-				if (!isPointInsideRule(p,it->uniqueId) && !isPointAtEdgeOfRule(p,it->uniqueId,EPS2))
-				// if (!isPointInsideRule(p,it->uniqueId))
+				if (!isPointInsideRule(p,int(it-prules.begin())) && !isPointAtEdgeOfRule(p,int(it-prules.begin()),EPS2))
 				{
 					disp(MSG_DEBUG,"End point is not inside the required region");
 					w->action = DISCARD;
@@ -59,8 +58,7 @@ NIBR::Walker *NIBR::Pathway::tieRequireRules(float* p, NIBR::Walker *w)
 
 			if ((it->side == side_B) && (it->type == req_end_inside))
 			{
-				if (!isPointInsideRule(p,it->uniqueId) && !isPointAtEdgeOfRule(p,it->uniqueId,EPS2))
-				// if (!isPointInsideRule(p,it->uniqueId))
+				if (!isPointInsideRule(p,int(it-prules.begin())) && !isPointAtEdgeOfRule(p,int(it-prules.begin()),EPS2))
 				{
 					disp(MSG_DEBUG,"End point is not inside the required region");
 					w->action = DISCARD;

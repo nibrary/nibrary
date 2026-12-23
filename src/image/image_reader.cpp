@@ -1,6 +1,7 @@
 #include "image.h"
 #include "zlib.h"
 #include <cstdint>
+#include <limits>
 #include <ostream>
 #include <vector>
 
@@ -123,12 +124,24 @@ bool NIBR::Image<T>::read_nii() {
 
     nifti_image* nim = nifti_image_read(filePath.c_str(),0);
 
-    if (nifti_image_load(nim)==-1) {
+    // niftilib replaces NAN and infinite values with 0, but only if the data type is a floating point.
+    // To keep them, the data is loaded as if it has integers of the same size. This doesn't change the bytes.
+    const int niftiDataType = (nim == NULL) ? 0 : nim->datatype;
+    if (keepNaN && std::numeric_limits<T>::has_quiet_NaN) {
+        if (niftiDataType == NIFTI_TYPE_FLOAT32) nim->datatype = NIFTI_TYPE_INT32;
+        if (niftiDataType == NIFTI_TYPE_FLOAT64) nim->datatype = NIFTI_TYPE_INT64;
+    }
+
+    const int loaded = nifti_image_load(nim);
+    if (nim != NULL) nim->datatype = niftiDataType;
+
+    if (loaded==-1) {
         disp(MSG_FATAL,"Cannot read nifti image: %s",filePath.c_str());
+        nifti_image_free(nim);
         return false;
     }
 
-
+    deallocData();
     data = new T[numel]();
     // data = (T*) malloc(numel*sizeof(T));
 
@@ -160,7 +173,7 @@ bool NIBR::Image<T>::read_nii() {
         default:
             nifti_image_free(nim);
             disp(MSG_FATAL,"Can't read nifti file. Unknown datatype");
-            break;
+            return false;
     }
 
     nifti_image_free(nim);
@@ -226,6 +239,7 @@ bool NIBR::Image<T>::read_mghz() {
             return false;
         }
 
+        deallocData();
         data = new T[numel]();
         // data = (T*) malloc(numel*sizeof(T));
 
@@ -337,6 +351,7 @@ bool NIBR::Image<T>::read_dcm() {
         return false;
     }
 
+    deallocData();
     data = new T[numel]();
 
     bool reIdx = false;

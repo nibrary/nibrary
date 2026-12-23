@@ -221,7 +221,7 @@ namespace NIBR
     void applyTransform(std::vector<T1>& v_arr, const T2& M)
     {
 
-        for (auto v : v_arr) {
+        for (auto& v : v_arr) {
             double x = v[0]*M[0][0] + v[1]*M[0][1] + v[2]*M[0][2] + M[0][3];
             double y = v[0]*M[1][0] + v[1]*M[1][1] + v[2]*M[1][2] + M[1][3];
             double z = v[0]*M[2][0] + v[1]*M[2][1] + v[2]*M[2][2] + M[2][3];

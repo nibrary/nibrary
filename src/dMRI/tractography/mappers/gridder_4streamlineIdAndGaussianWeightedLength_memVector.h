@@ -30,7 +30,7 @@ namespace NIBR
         
         float voxCenter[3], p[3], step[3];
 
-        static float stepSize = [&]() { return tim->img->pixDims[0] * 0.05; }();
+        float stepSize = tim->img->pixDims[0] * 0.05;
 
         auto G =  (Gaussian3D_evaluator_4squaredDist*)(std::get<0>(*(std::tuple<void*,Contributions*>*)(tim->data)));
 

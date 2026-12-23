@@ -19,9 +19,10 @@ void NIBR::Surface::enablePointCheck(float gridRes) {
     pointCheckGridRes = gridRes;
     mapSurface2Image(this,&maskAndBoundary,pointCheckGridRes,NULL,&grid,MASK_WITH_BOUNDARY);
     maskAndBoundary.setInterpolationMethod(NEAREST);
+    prepDistImage();
 
-    if (compClosedAndOpen[0].nv > 0) compClosedAndOpen[0].prepIglAABBTree();
-    if (compClosedAndOpen[1].nv > 0) compClosedAndOpen[1].prepIglAABBTree();
+    if (getClosedPart().nv > 0) getClosedPart().prepIglAABBTree();
+    if (getOpenPart().nv > 0)   getOpenPart().prepIglAABBTree();
 
     enabledPointCheck = true;
     disp(MSG_DEBUG,"Done enablePointCheck()");
@@ -29,6 +30,8 @@ void NIBR::Surface::enablePointCheck(float gridRes) {
 }
 
 bool NIBR::Surface::isPointInside_basedOnWindingNumber(float* p) {
+
+    if (fwn_bvh.F.size()==0) return false; // Surface is empty, see prepIglAABBTree
 
     Eigen::MatrixXd point(1,3);
 
@@ -80,8 +83,8 @@ bool NIBR::Surface::isPointInside(float* p, double& dist, int& faceInd, float* c
         // The point is close to the boundary
 
         // If the surface has closed components
-        if (compClosedAndOpen[0].nv > 0) {
-            if (this->compClosedAndOpen[0].isPointInside_basedOnWindingNumber(p)) {
+        if (getClosedPart().nv > 0) {
+            if (getClosedPart().isPointInside_basedOnWindingNumber(p)) {
                 dist = DBL_MAX;
                 return true;
             }
@@ -89,7 +92,7 @@ bool NIBR::Surface::isPointInside(float* p, double& dist, int& faceInd, float* c
 
         // If the surface has open components,
         // the point is inside if it is within boundary
-        if (compClosedAndOpen[1].nv > 0) {
+        if (getOpenPart().nv > 0) {
             return isOnBoundary();
         }
 
@@ -145,8 +148,8 @@ short NIBR::Surface::whereIsPoint(float* p) {
         if (isOnBoundary()) return BOUNDARY;
 
         // If the surface has closed components
-        if (compClosedAndOpen[0].nv > 0) {
-            return compClosedAndOpen[0].isPointInside_basedOnWindingNumber(p);
+        if (getClosedPart().nv > 0) {
+            return getClosedPart().isPointInside_basedOnWindingNumber(p);
         }
 
         return OUTSIDE;

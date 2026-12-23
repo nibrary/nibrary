@@ -88,6 +88,75 @@ TEST_CASE("interpolation")
     }
 }
 
+// All linear interpolators are compared with the sum of the 8 corners, for both orders of the data in the memory
+TEST_CASE_TEMPLATE("linear interpolation of random values", T, float, double, uint8_t)
+{
+    for (bool valuesFirst : {false, true}) {
+        INFO("values first: ", valuesFirst);
+        Image<T> img;
+        makeImage(img, 5, 6, 7, 20);
+        if (valuesFirst) {
+            int order[7] = {3,0,1,2,4,5,6};
+            img.indexData(order);
+        }
+        std::mt19937 gen(1);
+        for (int64_t n = 0; n < img.numel; n++) img.data[n] = T(gen() % 200);
+
+        double worst = 0;
+        for (int n = 0; n < 500; n++) {
+            // Some points are at voxel centers
+            double p[3];
+            for (int d = 0; d < 3; d++) p[d] = (n % 5) ? (gen() % 1000) * (img.imgDims[d]-1) / 1000.0 : double(gen() % (img.imgDims[d]-1));
+            float pf[3] = {float(p[0]), float(p[1]), float(p[2])}, allf[20];
+            double all[20];
+            img(p,  all);
+            img(pf, allf);
+            for (int64_t t = 0; t < 20; t++) {
+                double expected = 0;
+                for (int c = 0; c < 8; c++) {
+                    int64_t ijk[3];
+                    double  weight = 1;
+                    for (int d = 0; d < 3; d++) {
+                        const int64_t low = int64_t(p[d]);
+                        ijk[d]  = low + ((c >> d) & 1);
+                        weight *= ((c >> d) & 1) ? p[d]-low : 1-(p[d]-low);
+                    }
+                    expected += weight * double(*img.at(ijk[0],ijk[1],ijk[2],t));
+                }
+                for (double val : {all[t], double(allf[t]), img(p,t), double(img(pf,t))}) worst = std::max(worst, std::fabs(val-expected));
+                if (t == 0) worst = std::max({worst, std::fabs(img(p)-expected), std::fabs(double(img(pf))-expected)});
+                if (n % 5 == 0) CHECK(allf[t] == float(expected)); // exact
+            }
+        }
+        CHECK(worst < 1e-3);
+    }
+}
+
+TEST_CASE("interpolation can ignore NAN values")
+{
+    Image<float> img;
+    makeImage(img, 5, 6, 7);
+    for (int64_t n = 0; n < img.numel; n++) img.data[n] = n % 11;
+
+    auto interp = [&](float x, float y, float z)->float { float p[3] = {x,y,z}; return img.interpIgnoringNaN(p); };
+
+    // Same as the normal interpolation when there is no NAN
+    float p[3] = {1.3f,2.6f,3.2f};
+    CHECK(interp(1.3f,2.6f,3.2f) == Approx(img(p)));
+
+    *img.at(2,2,2) = 4;
+    *img.at(3,2,2) = 8;
+    *img.at(4,2,2) = NAN;
+    CHECK(interp(2.25f,2,2) == 5);
+    CHECK(interp(3.4f,2,2)  == 8);          // Only the voxel that is not NAN is used
+    CHECK(std::isnan(interp(3.6f,2,2)));    // The closest voxel is NAN
+
+    // Outside of the image starts half a voxel away from the last voxel
+    *img.at(0,2,2) = 3;
+    CHECK(interp(-0.4f,2,2) == 3);
+    CHECK(std::isnan(interp(-0.6f,2,2)));
+}
+
 TEST_CASE("values outside the image")
 {
     Image<float> img;
@@ -542,6 +611,33 @@ TEST_CASE("memory: images")
     SUBCASE("read")    { checkNoLeak([&]() { for (const std::string ext : {".nii", ".nii.gz", ".mgz"}) { Image<int> a(dir / ("img" + ext)); a.read(); } }); }
     SUBCASE("reorder") { checkNoLeak([&]() { Image<float> a(img); int order[7] = {2,1,0,3,4,5,6}; a.indexData(order); }); }
     SUBCASE("isosurface") { checkNoLeak([&]() { Surface s; isosurface(&img, 3, &s); }); }
+}
+
+TEST_CASE("images with the same name are not mixed")
+{
+    TempDir dir;
+
+    auto writeConstant = [&](const std::string& fname, int value) {
+        Image<int> img;
+        makeImage(img, 4, 5, 6);
+        for (int64_t n = 0; n < img.numel; n++) img.data[n] = value;
+        REQUIRE(img.write(fname));
+    };
+
+    auto check = [&](const std::string& fname, int value) {
+        INFO(fname);
+        Image<int> img(fname);
+        REQUIRE(img.read());
+        REQUIRE(img.numel == 120);
+        CHECK(img.data[0]   == value);
+        CHECK(img.data[119] == value);
+    };
+
+    writeConstant(dir / "img.nii.gz", 1);
+    check(dir / "img.nii.gz", 1);
+    writeConstant(dir / "img.nii", 2);
+    check(dir / "img.nii.gz", 1);
+    check(dir / "img.nii",    2);
 }
 
 TEST_SUITE_END();

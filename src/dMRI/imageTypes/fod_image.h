@@ -25,6 +25,7 @@ namespace NIBR
         
         bool    read();
         float   getFODamp(float *p, float* tan) { return fodAmp(this,p,tan);}
+        float   getMaxFODamp(float *p, float radius); // getFODamp is not higher than this within the given distance (mm) to p, in any direction
         int     getSHorder() {return shOrder;}
         
         void                            setOrderOfDirections(NIBR::OrderOfDirections ord)   {orderOfDirections=ord;}
@@ -67,6 +68,8 @@ namespace NIBR
         int64_t                             vertexCoord2volInd(float* vertexCoord);
         
         bool                                isspheresliced;
+        std::vector<float>                  maxAmp;     // Highest amplitude of each voxel
+
         std::string                         sphereFileName;
         std::vector<Point3D>                sphereCoords;
         

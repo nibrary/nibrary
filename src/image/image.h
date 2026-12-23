@@ -175,6 +175,9 @@ namespace NIBR
         T           operator()(int64_t i);
         T           operator()(int64_t i, int64_t j, int64_t k);
         void        operator()(int64_t i, int64_t j, int64_t k, T* out);
+
+        // Linear interpolation using only the voxels that are not NAN. Returns NAN if the closest voxel is NAN or outside the image. Use setKeepNaN(true) before reading the image.
+        float       interpIgnoringNaN(float *p);
         
         T*          at(int64_t i, int64_t j, int64_t k);
         T*          at(int64_t i, int64_t j, int64_t k, int64_t t);
@@ -456,6 +459,48 @@ namespace NIBR
     template<typename T>
     T Image<T>::operator()(int64_t i, int64_t j, int64_t k) {
         return ((i<0) || (j<0) || (k<0) || (i>=imgDims[0]) || (j>=imgDims[1]) || (k>=imgDims[2])) ? outsideVal : data[i*s2i[0] + j*s2i[1] + k*s2i[2]];
+    }
+
+    template<typename T>
+    float Image<T>::interpIgnoringNaN(float *p) {
+
+        float ijk[3];
+        to_ijk(p,ijk);
+
+        int64_t nearest[3] = {int64_t(std::round(ijk[0])), int64_t(std::round(ijk[1])), int64_t(std::round(ijk[2]))};
+        if (!isInside(nearest) || !std::isfinite(float(data[sub2ind(nearest[0],nearest[1],nearest[2])]))) return NAN;
+
+        // Data offsets and weights of the lower and higher voxels along each axis. Weights are 0 outside the image.
+        int64_t offset[3][2];
+        float   weight[3][2];
+
+        for (int d = 0; d < 3; d++) {
+            const int64_t low  = std::floor(ijk[d]);
+            const float   frac = ijk[d] - low;
+            offset[d][0] =  low   *s2i[d];
+            offset[d][1] = (low+1)*s2i[d];
+            weight[d][0] = (low   >= 0)          ? 1.0f - frac : 0.0f;
+            weight[d][1] = (low+1 <  imgDims[d]) ? frac        : 0.0f;
+        }
+
+        float sum       = 0;
+        float weightSum = 0;
+
+        for (int n = 0; n < 8; n++) {
+
+            const int   i = n & 1, j = (n >> 1) & 1, k = n >> 2;
+            const float w = weight[0][i]*weight[1][j]*weight[2][k];
+            if (w <= 0) continue;
+
+            const float val = data[offset[0][i] + offset[1][j] + offset[2][k]];
+            if (!std::isfinite(val)) continue;
+
+            sum       += w*val;
+            weightSum += w;
+
+        }
+
+        return (weightSum > 0) ? sum/weightSum : NAN;
     }
 
     template<typename T>

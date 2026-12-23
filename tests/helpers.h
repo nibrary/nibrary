@@ -7,6 +7,8 @@
 #include "doctest/doctest.h"
 #undef MESSAGE // Used by NIBR::disp
 
+#include <iostream>
+#include <sstream>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -45,6 +47,30 @@ public:
 
 private:
     std::string path;
+};
+
+// Keeps what is printed with std::cout
+struct CaptureOutput {
+    std::ostringstream text;
+    std::streambuf*    original{std::cout.rdbuf(text.rdbuf())};
+    ~CaptureOutput() {std::cout.rdbuf(original);}
+};
+
+// Adds a rule to the HARP dictionary. The original dictionary is restored at the end.
+struct AddHarpRule {
+    NIBR::HarpDictionary& dictionary{const_cast<NIBR::HarpDictionary&>(NIBR::getHarpDictionary())};
+    NIBR::HarpDictionary  original{dictionary};
+    AddHarpRule(const NIBR::HarpRule& rule) {dictionary.rules.push_back(rule);}
+    ~AddHarpRule() {dictionary = original;}
+};
+
+// Errors are expected in some tests, so they are not displayed
+class Quiet {
+public:
+    Quiet()  : previous(NIBR::VERBOSE()) { NIBR::VERBOSE() = NIBR::VERBOSE_QUIET; }
+    ~Quiet() { NIBR::VERBOSE() = previous; }
+private:
+    decltype(NIBR::VERBOSE_QUIET) previous;
 };
 
 inline void writeText(const std::string& fname, const std::string& text)

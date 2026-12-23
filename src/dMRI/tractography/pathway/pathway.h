@@ -2,6 +2,7 @@
 
 #include "base/nibr.h"
 #include "pathwayRule.h"
+#include "harpDictionary.h"
 #include "../../../utility/seeder/seedingMethods.h"
 #include "math/core.h"
 #include "math/sphere.h"
@@ -14,6 +15,8 @@
 
 namespace NIBR
 {
+
+    class Harp;
 
     typedef enum {
         WAIT_LOG,
@@ -38,6 +41,16 @@ namespace NIBR
         std::atomic<int>   log_discard_SEED_NOT_FOUND{0};
         std::atomic<int>   log_discard_DISCARD_SEED{0};
         std::atomic<int>   log_discard_IMPROPER_SEED{0};
+        std::atomic<int>   log_discard_HARP_L1{0};
+        std::atomic<int>   log_discard_HARP_L2{0};
+        std::atomic<int>   log_discard_HARP_L3{0};
+        std::atomic<int>   log_discard_HARP_L4{0};
+        std::atomic<int>   log_discard_HARP_L5{0};
+        std::atomic<int>   log_discard_HARP_L6{0};
+        std::atomic<int>   log_discard_HARP_L7{0};
+        std::atomic<int>   log_discard_HARP_L8{0};
+        std::atomic<int>   log_discard_HARP_UNKEEP{0};
+        std::atomic<int>   log_discard_HARP_RULE[HARP_RULE_LIMIT]{};    // For each rule number. Streamlines can break several rules.
         std::atomic<PathwayLogState> status{WAIT_LOG};
         std::chrono::steady_clock::time_point initTime;
         std::size_t        numberOfStreamlinesToProcess{0};
@@ -62,6 +75,16 @@ namespace NIBR
             log_discard_SEED_NOT_FOUND.store(0);
             log_discard_DISCARD_SEED.store(0);
             log_discard_IMPROPER_SEED.store(0);
+            log_discard_HARP_L1.store(0);
+            log_discard_HARP_L2.store(0);
+            log_discard_HARP_L3.store(0);
+            log_discard_HARP_L4.store(0);
+            log_discard_HARP_L5.store(0);
+            log_discard_HARP_L6.store(0);
+            log_discard_HARP_L7.store(0);
+            log_discard_HARP_L8.store(0);
+            log_discard_HARP_UNKEEP.store(0);
+            for (auto& count : log_discard_HARP_RULE) count.store(0);
 
             status.store(WAIT_LOG);
             initTime = std::chrono::steady_clock::time_point(); // Reset time_point
@@ -100,7 +123,16 @@ namespace NIBR
         REACHED_TIME_LIMIT,
         SEED_NOT_FOUND,             // A seed was not found
         DISCARD_SEED,               // Seed was in discard seed region
-        IMPROPER_SEED               // A seed was found but it is also within a stop region
+        IMPROPER_SEED,              // A seed was found but it is also within a stop region
+        DISCARDED_BY_HARP_L1,       // Implausible at HARP level 1. Levels must stay in order.
+        DISCARDED_BY_HARP_L2,
+        DISCARDED_BY_HARP_L3,
+        DISCARDED_BY_HARP_L4,
+        DISCARDED_BY_HARP_L5,
+        DISCARDED_BY_HARP_L6,
+        DISCARDED_BY_HARP_L7,
+        DISCARDED_BY_HARP_L8,
+        DISCARDED_BY_HARP_UNKEEP    // Plausible, but not in the HARP classes to keep
     } DiscardingReason;
 
     typedef enum {
@@ -233,10 +265,13 @@ namespace NIBR
         // They don't change the pathway, so many threads can use them at the same time.
         bool                        isPointInsideRule(float*  p, int ruleNo);
         bool                        isStreamlineEntering(const NIBR::Streamline& streamline, int ruleNo);
+        bool                        isStreamlineExiting (const NIBR::Streamline& streamline, int ruleNo);   // Also true if the streamline starts outside
 
         // Apply pathway rules and log
         std::tuple<bool,NIBR::Streamline>                                        apply(NIBR::Streamline& streamline);                                                    // Returns false and empty streamline if discarded, true and the output streamline if kept
         std::tuple<NIBR::StreamlineBatch,std::vector<int>,NIBR::StreamlineBatch> apply(NIBR::StreamlineBatch& inpBatch, bool outputDiscarded = false);  // Returns kept streamlines, their indices, and discarded streamline if outputDiscard is true
+
+        void setHarp(const Harp* h) {harp = h;}     // Used in apply, after the pathway rules. It must stay valid. NULL turns it off.
 
         PathwayLog pathwayLog;
 
@@ -258,6 +293,9 @@ private:
         std::tuple<bool,float>      isSegmentEntering(const LineSegment& segment, int ruleNo);
         std::tuple<bool,float>      isSegmentExiting (const LineSegment& segment, int ruleNo);
         bool                        setEntryStatus(Walker* w, int ruleNo);    // Check and set entry status. Discard if stop conditions can't be satisfied.
+
+        void                        applyHarp(Walker* walker, const Streamline* output);    // output is NULL if the walker was discarded
+        const Harp*                 harp{NULL};
 
         bool                        isTracking;
         

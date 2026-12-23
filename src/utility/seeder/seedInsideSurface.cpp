@@ -25,7 +25,10 @@ SeederOutputState SeedInsideSurface::getSeed(float* p, int t) {
         doRandomThings[t].randomizeWithinVoxel(p,seed_surf->maskAndBoundary.pixDims);
 
         // Make sure that the point is not exactly on the border
-        if (float(seed_surf->distToPoint(p)) > 0.0f)
+        double dist;
+        int    faceInd;
+        float  closestPoint[3];
+        if (seed_surf->isPointInside(p,dist,faceInd,closestPoint) && (float(dist) > 0.0f))
             break;
 
     }

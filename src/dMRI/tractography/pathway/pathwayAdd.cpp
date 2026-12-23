@@ -191,7 +191,7 @@ bool NIBR::Pathway::add(PathwayRule prule) {
             // If same source was used before then just copy the pointer, without allocating new memory
             bool srcDone = false;
             for(int j=0; j<ruleInd; j++) {
-                if ((prules[j].src == img_mask_src) && (prules[j].imageMaskSource == prule.imageMaskSource)) {
+                if ((prules[j].src == img_mask_src) && (prules[j].imageMaskSource == prule.imageMaskSource) && (prules[j].imgMaskSrc == prule.imgMaskSrc)) {
                     img_mask.back()    = img_mask[j];
                     miniSegment.back() = miniSegment[j];
                     disp(MSG_DETAIL,"Copied source from rule %d",j);
@@ -200,7 +200,12 @@ bool NIBR::Pathway::add(PathwayRule prule) {
                 }
             }
 
-            if (!srcDone) {
+            if (!srcDone && (prule.imgMaskSrc != NULL)) {
+
+                img_mask.back()    = prule.imgMaskSrc;
+                miniSegment.back() = prule.imgMaskSrc->smallestPixDim*SUB_VOXEL_RATIO;
+
+            } else if (!srcDone) {
 
                 NIBR::Image<float> inpImgSrc(prule.imageMaskSource);
                 if (inpImgSrc.getDimension()!=3) {
@@ -242,7 +247,7 @@ bool NIBR::Pathway::add(PathwayRule prule) {
             // If same source was used before then just copy the pointer, without allocating new memory
             bool srcDone = false;
             for(int j=0; j<ruleInd; j++) {
-                if ((prules[j].src == img_label_src) && (prules[j].imageLabelSource == prule.imageLabelSource)) {
+                if ((prules[j].src == img_label_src) && (prules[j].imageLabelSource == prule.imageLabelSource) && (prules[j].imgLabelSrc == prule.imgLabelSrc)) {
                     img_label.back()   = img_label[j];
                     miniSegment.back() = miniSegment[j];
                     disp(MSG_DETAIL,"Copied source from rule %d",j);
@@ -251,7 +256,12 @@ bool NIBR::Pathway::add(PathwayRule prule) {
                 }
             }
 
-            if (!srcDone) {
+            if (!srcDone && (prule.imgLabelSrc != NULL)) {
+
+                img_label.back()   = prule.imgLabelSrc;
+                miniSegment.back() = prule.imgLabelSrc->smallestPixDim*SUB_VOXEL_RATIO;
+
+            } else if (!srcDone) {
 
                 NIBR::Image<int>* imgSrc = new NIBR::Image<int>(prule.imageLabelSource);
                 if (imgSrc->getDimension()!=3) {

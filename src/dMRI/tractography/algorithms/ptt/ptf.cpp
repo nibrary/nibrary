@@ -2,7 +2,18 @@
 
 using namespace NIBR;
 
-PTF::PTF(TrackWith_PTT* _tracker) {
+// Single precision is enough for the probe, and it is faster
+static inline void fnormalize(float* v) {
+    const float s = 1.0f/std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+    v[0] *= s; v[1] *= s; v[2] *= s;
+}
+
+static RandomDoer& getThreadRandomDoer() {
+    thread_local RandomDoer randomDoer;
+    return randomDoer;
+}
+
+PTF::PTF(TrackWith_PTT* _tracker) : doRandomThings(getThreadRandomDoer()) {
 
     tracker     = _tracker;
     
@@ -109,7 +120,10 @@ float PTF::calcLocalDataSupport(float* _p, float* _dir) {
             peakSupport = std::fabs(dot(peak,_dir));
         }
 
-        peakSupport = 10.0 * tracker->minDataSupport * std::pow(peakSupport,32);
+        double sharpened = peakSupport;
+        for (int i=0; i<5; i++) sharpened *= sharpened; // Faster than std::pow(peakSupport,32)
+
+        peakSupport = 10.0 * tracker->minDataSupport * sharpened;
 
         return bias * peakSupport + (1.0f - bias) * fodSupport;
 
@@ -136,7 +150,7 @@ float PTF::calcDataSupport() {
     float _N1[3]={0,0,0};
     float _N2[3]={0,0,0};
     
-    prepPropagator(probeStepSize);
+    prepPropagator(probeStepSize); // Same for all the steps of the probe
 
     if (isnan(firstVal)) {
         firstVal = calcLocalDataSupport(p,F[0]);
@@ -161,7 +175,7 @@ float PTF::calcDataSupport() {
                 _p[i]  += PP[0]*_F[0][i] +  PP[1]*_F[1][i]  +  PP[2]*_F[2][i];
                 _T[i]   = PP[3]*_F[0][i] +  PP[4]*_F[1][i]  +  PP[5]*_F[2][i];
             }
-            normalize(_T);
+            fnormalize(_T);
             
             if (q<(tracker->probeQuality-1)) {
                 
@@ -229,8 +243,6 @@ float PTF::calcDataSupport() {
                 likelihood += totVal;
                 
             }
-            
-            prepPropagator(probeStepSize);
         }
         
     } else {
@@ -250,9 +262,9 @@ float PTF::calcDataSupport() {
                _N2[i]  =         PP[6]*_F[0][i] +  PP[7]*_F[1][i]  +  PP[8]*_F[2][i];
                 Tb[i]  = pn[i] - _p[i];
             }
-            normalize(_T);
+            fnormalize(_T);
             cross(_N1,_N2,_T);
-            normalize(Tb);
+            fnormalize(Tb);
             for (int i=0; i<3; i++) {
                 Te[i]  = -Tb[i];
             }
@@ -284,7 +296,7 @@ float PTF::calcDataSupport() {
                         Tb[i]  = ppn[i] -    pp[i];
                     }
                     
-                    normalize(Tb);
+                    fnormalize(Tb);
                     for (int i=0; i<3; i++) {
                         Te[i]  = -Tb[i];
                     }
@@ -313,8 +325,6 @@ float PTF::calcDataSupport() {
                     _F[2][i] = _N2[i];
                 }
             }
-            
-            prepPropagator(probeStepSize);
         }
         
         

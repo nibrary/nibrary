@@ -1,231 +1,216 @@
 #include "harp.h"
-#include "anat/xact/prepXact.h"
-#include "surface/surface_operators.h"
+
+#include <algorithm>
+#include <map>
+#include <sstream>
 
 using namespace NIBR;
 
-HarpCoarseClass NIBR::getHarpCoarseClass(HarpClass harpClass)
+static bool connects(const std::array<HarpRegion, 2>& ends, HarpRegion a, HarpRegion b)
 {
-    if (harpClass == HARP_UNCLASSIFIED)                                 return HARP_COARSE_UNCLASSIFIED;
-    if (harpClass <= HARP_L2_BS___BS)                                   return HARP_L2_PLAUSIBLE;
-    if (harpClass <= HARP_L2_IMPLAUSIBLE_TRJ10)                         return HARP_L2_IMPLAUSIBLE;
-    if (harpClass <= HARP_L1_IMPLAUSIBLE_WM_TERMINATION)                return HARP_L1_IMPLAUSIBLE;
-    return HARP_COARSE_UNCLASSIFIED;
+    return (isHarpPartOf(ends[0], a) && isHarpPartOf(ends[1], b)) || (isHarpPartOf(ends[0], b) && isHarpPartOf(ends[1], a));
 }
 
-std::string NIBR::getHarpClassName(HarpClass harpClass)
+template<typename T>
+static bool contains(const std::vector<T>& list, const T& item) {return std::find(list.begin(), list.end(), item) != list.end();}
+
+bool Harp::init(const std::string& fname)
 {
-    static const char* names[] = {
-        "unclassified",
-        "L2_LN_GM___LN_GM",
-        "L2_LN_GM___RN_GM",
-        "L2_LN_GM___L_SUB",
-        "L2_LN_GM___R_SUB",
-        "L2_LN_GM___CER_GM",
-        "L2_LN_GM___BS",
-        "L2_RN_GM___RN_GM",
-        "L2_RN_GM___L_SUB",
-        "L2_RN_GM___R_SUB",
-        "L2_RN_GM___CER_GM",
-        "L2_RN_GM___BS",
-        "L2_L_SUB___L_SUB",
-        "L2_L_SUB___R_SUB",
-        "L2_L_SUB___CER_GM",
-        "L2_L_SUB___BS",
-        "L2_R_SUB___R_SUB",
-        "L2_R_SUB___CER_GM",
-        "L2_R_SUB___BS",
-        "L2_CER_GM___CER_GM",
-        "L2_CER_GM___BS",
-        "L2_BS___BS",
-        "L2_implausible_trj1",
-        "L2_implausible_trj2",
-        "L2_implausible_trj3",
-        "L2_implausible_trj4",
-        "L2_implausible_trj5",
-        "L2_implausible_trj6",
-        "L2_implausible_trj7",
-        "L2_implausible_trj8",
-        "L2_implausible_trj9",
-        "L2_implausible_trj10",
-        "L1_implausible_CSF_entry_and_WM_termination",
-        "L1_implausible_CSF_entry",
-        "L1_implausible_WM_termination"
-    };
+    const std::string classes = classesToKeep;
+    clear();
+    setClassesToKeep(classes);
 
-    return (harpClass <= HARP_L1_IMPLAUSIBLE_WM_TERMINATION) ? names[harpClass] : names[0];
-}
+    const HarpDictionary& dictionary = getHarpDictionary();
+    if (!dictionary.isValid() || !segmentation.read(fname)) return false;
 
-bool Harp::init(std::string xactFname)
-{
-    ready = false;
-
-    Surface xact(xactFname);
-
-    if (xact.extension != "vtk") {
-        disp(MSG_ERROR,"The xact surface must be a .vtk file: %s", xactFname.c_str());
-        return false;
+    std::vector<HarpRegion> candidates = dictionary.endPriority;
+    for (const auto& r : dictionary.regions) {
+        if (r.canEnd) candidates.push_back(r.region);
+        else if (segmentation.isLabelled(r.region)) notEndRegions.push_back(r.region);
     }
 
-    if (!xact.readMesh() || (xact.nv < 1)) {
-        disp(MSG_ERROR,"Can't read the xact surface: %s", xactFname.c_str());
-        return false;
+    // Regions are not needed if all of their parts are already in the list
+    for (HarpRegion candidate : candidates) {
+        const auto& labelled = segmentation.getRegions();
+        const bool isNeeded  = std::any_of(labelled.begin(), labelled.end(), [&](const auto& r) {
+            return isHarpPartOf(r.first, candidate) && std::none_of(endRegions.begin(), endRegions.end(), [&](HarpRegion end) {return isHarpPartOf(r.first, end);});
+        });
+        if (isNeeded) endRegions.push_back(candidate);
     }
 
-    SurfaceField labels = xact.readField("xact");
+    struct Summary {int used{0}; int total{0}; std::string missing;};
+    std::map<int, Summary> levels;
 
-    const bool success = init(xact, labels);
-
-    xact.clearField(labels);
-
-    return success;
-}
-
-bool Harp::init(Surface& xact, SurfaceField& xactLabels)
-{
-    ready = false;
-
-    if ((xactLabels.owner != VERTEX) || (xactLabels.idata == NULL)) {
-        disp(MSG_ERROR,"The xact surface must have an integer field named \"xact\", which has the labels of vertices");
-        return false;
-    }
-
-    regions = std::make_unique<Pathway>();
-    regions->enableTracking(false);
-    ruleNo.fill(-1);
-
-    struct XactRegion {Region region; XactLabel label; const char* name;};
-
-    const XactRegion xactRegions[] = {
-        {LN_GM,  XactLabel::L_GM,   "left gray matter"},
-        {RN_GM,  XactLabel::R_GM,   "right gray matter"},
-        {L_SUB,  XactLabel::L_SUB,  "left subcortical"},
-        {R_SUB,  XactLabel::R_SUB,  "right subcortical"},
-        {CER_GM, XactLabel::CER_GM, "cerebellar gray matter"},
-        {BS,     XactLabel::BS,     "brain stem"},
-        {CSF,    XactLabel::CSF,    "cerebrospinal fluid"},
-        {LN_WM,  XactLabel::L_WM,   "left white matter"},
-        {RN_WM,  XactLabel::R_WM,   "right white matter"},
-        {CER_WM, XactLabel::CER_WM, "cerebellar white matter"}
-    };
-
-    for (const auto& r : xactRegions) {
-
-        auto surf = std::make_unique<Surface>();
-        selectVertices(surf.get(), &xact, &xactLabels, r.label);
-
-        if (surf->nf < 1) {
-            disp(MSG_WARN,"The xact surface does not have the region: %s", r.name);
+    for (const auto& rule : dictionary.rules) {
+        Summary& s = levels[rule.level];
+        s.total++;
+        if (std::all_of(rule.conditions.begin(), rule.conditions.end(), [&](const HarpCondition& c) {return canCheck(c);})) {
+            usedRules.push_back(rule);
+            s.used++;
             continue;
         }
+        for (const auto& c : rule.conditions)
+            for (HarpRegion r : c.regions)
+                if (!segmentation.isComplete(r) && (s.missing.find(" " + dictionary.getName(r) + ",") == std::string::npos)) s.missing += " " + dictionary.getName(r) + ",";
+    }
+    std::stable_sort(usedRules.begin(), usedRules.end(), [](const HarpRule& a, const HarpRule& b) {return a.level < b.level;});
 
-        PathwayRule rule;
-        rule.src                      = surf_src;
-        rule.surfaceSource            = std::string("xact - ") + r.name;
-        rule.surfaceUseDim            = surf_useDim_3D;
-        rule.surfaceDiscretizationRes = 1;
-        rule.surfSrc                  = surf.release(); // The pathway deletes it
+    for (auto& [level, s] : levels) {
+        if (!s.missing.empty()) s.missing = ". Missing regions:" + s.missing.substr(0, s.missing.size() - 1);
+        disp(((s.used > 0) && (s.used < s.total)) ? MSG_WARN : MSG_INFO, "HARP level %d: %d of %d rules are used%s", level, s.used, s.total, s.missing.c_str());
+    }
 
-        if (!addRegion(r.region, rule)) {
-            disp(MSG_ERROR,"Can't prepare the region: %s", r.name);
+    if (!isReady()) {
+        disp(MSG_ERROR,"HARP can't be used, because the segmentation does not have the regions needed for any of the rules");
+        return false;
+    }
+
+    for (const auto& ends : connectionsToKeep)
+        for (HarpRegion r : ends)
+            if (dictionary.find(r) && !segmentation.isAvailable(r))
+                disp(MSG_WARN,"There will be no streamlines that end in %s, because the segmentation does not have it", dictionary.getName(r).c_str());
+
+    return true;
+}
+
+// Streamlines must not be implausible because of a missing region
+bool Harp::canCheck(const HarpCondition& condition) const
+{
+    const auto& regions = condition.regions;
+    auto isAvailable = [&](HarpRegion r) {return segmentation.isAvailable(r);};
+    auto isComplete  = [&](HarpRegion r) {return segmentation.isComplete(r);};
+
+    switch (condition.check) {
+        case HarpCheck::CONNECTS:       return std::all_of(regions.begin(), regions.end(), isAvailable);
+        case HarpCheck::DOES_NOT_ENTER: return std::all_of(regions.begin(), regions.end(), isComplete);
+        case HarpCheck::CANT_END:       return !notEndRegions.empty();
+        default:                        return std::any_of(regions.begin(), regions.end(), isAvailable);
+    }
+}
+
+bool Harp::isTrue(const HarpCondition& condition, const Streamline& streamline, const Ends& ends) const
+{
+    auto isAny = [](const std::vector<HarpRegion>& regions, auto check) {return std::any_of(regions.begin(), regions.end(), check);};
+
+    const auto& regions = condition.regions;
+    switch (condition.check) {
+        case HarpCheck::CONNECTS:       return connects(ends, regions[0], regions[1]);
+        case HarpCheck::ENDS_IN:        return  isAny(regions, [&](HarpRegion r) {return isHarpPartOf(ends[0], r) || isHarpPartOf(ends[1], r);});
+        case HarpCheck::ENTERS:         return  isAny(regions, [&](HarpRegion r) {return segmentation.isEntering(r, streamline);});
+        case HarpCheck::DOES_NOT_ENTER: return !isAny(regions, [&](HarpRegion r) {return segmentation.isEntering(r, streamline);});
+        case HarpCheck::STAYS_IN:       return  isAny(regions, [&](HarpRegion r) {return segmentation.isStayingIn(r, streamline);});
+        case HarpCheck::CANT_END:       return isWrongEnd(ends[0], streamline.front()) || isWrongEnd(ends[1], streamline.back());
+    }
+    return false;
+}
+
+bool Harp::isWrongEnd(HarpRegion end, const Point3D& p) const
+{
+    return (end == HarpRegion::UNKNOWN) && std::any_of(notEndRegions.begin(), notEndRegions.end(), [&](HarpRegion r) {return segmentation.isInside(r, p);});
+}
+
+HarpRegion Harp::findEnd(const Point3D& p) const
+{
+    for (HarpRegion region : endRegions) {
+        const HarpRegion part = segmentation.findFinestPart(region, p);
+        if (getHarpDictionary().canEnd(part)) return part;
+    }
+    return HarpRegion::UNKNOWN;
+}
+
+HarpResult Harp::evaluate(const Streamline& streamline) const
+{
+    HarpResult result;
+    if (!isReady() || streamline.empty()) return result;
+
+    result.ends = {{findEnd(streamline.front()), findEnd(streamline.back())}};
+
+    for (const auto& rule : usedRules) {
+        if ((rule.level > result.level) && !result.brokenRules.empty()) break;
+        result.level = rule.level;
+        if (std::all_of(rule.conditions.begin(), rule.conditions.end(), [&](const HarpCondition& c) {return isTrue(c, streamline, result.ends);}))
+            result.brokenRules.push_back(rule.no);
+    }
+    return result;
+}
+
+HarpResult Harp::evaluateUnfinished(const Streamline& streamline, bool hasEnded) const
+{
+    HarpResult result;
+    if (!isReady() || streamline.empty()) return result;
+
+    auto isBroken = [&](const HarpCondition& c) {
+        if (c.check == HarpCheck::ENTERS)   return isTrue(c, streamline, result.ends);
+        if (c.check == HarpCheck::CANT_END) return hasEnded && isWrongEnd(findEnd(streamline.back()), streamline.back());
+        return false;
+    };
+
+    for (const auto& rule : usedRules) {
+        if ((rule.level > result.level) && !result.brokenRules.empty()) break;
+        result.level = rule.level;
+        if (std::all_of(rule.conditions.begin(), rule.conditions.end(), isBroken)) result.brokenRules.push_back(rule.no);
+    }
+    return result;
+}
+
+std::vector<HarpLabel> Harp::getPossibleLabels() const
+{
+    std::vector<HarpRegion> ends;
+    for (HarpRegion region : endRegions)
+        for (const auto& r : segmentation.getRegions())
+            if (isHarpPartOf(r.first, region) && getHarpDictionary().canEnd(r.first) && !contains(ends, r.first)) ends.push_back(r.first);
+
+    std::vector<HarpLabel> labels;
+    for (std::size_t i = 0; i < ends.size(); i++)
+        for (std::size_t j = i; j < ends.size(); j++) labels.push_back(getHarpLabel(ends[i], ends[j]));
+    for (const auto& rule : usedRules) labels.push_back(getHarpLabel({rule.no}));
+    return labels;
+}
+
+bool Harp::setClassesToKeep(const std::string& list)
+{
+    const HarpDictionary& dictionary = getHarpDictionary();
+
+    std::map<std::string, HarpRegion> regions = {{"ANY", HarpRegion::ANY}, {"UNKNOWN", HarpRegion::UNKNOWN}};
+    for (const auto& r : dictionary.regions) regions[r.name] = r.region;
+
+    std::vector<Ends> connections;
+    std::vector<int>  rules;
+
+    std::stringstream stream((list.empty() ? "plausible" : list) + ",");    // The comma is for finding an empty name at the end
+    std::string name;
+
+    while (std::getline(stream, name, ',')) {
+
+        const bool isAll = (name == "all");
+        bool       found = isAll || (name == "plausible") || (name == "implausible");
+        if (isAll || (name == "plausible")) connections.push_back({{HarpRegion::ANY, HarpRegion::ANY}});
+
+        for (const auto& rule : dictionary.rules)
+            if (isAll || (name == "implausible") || (name == rule.name)) {rules.push_back(rule.no); found = true;}
+
+        const std::size_t separator = name.find('-');
+        if (separator != std::string::npos) {
+            const auto end1 = regions.find(name.substr(0, separator)), end2 = regions.find(name.substr(separator + 1));
+            found = (end1 != regions.end()) && (end2 != regions.end());
+            if (found) connections.push_back({{end1->second, end2->second}});
+        }
+
+        if (!found) {
+            disp(MSG_ERROR,"Unknown HARP class: \"%s\". Use a comma separated list of connections, e.g. LN_GM-RN_GM, and rules, e.g. trj1.", name.c_str());
             return false;
         }
     }
 
-    if (regions->prules.empty()) {
-        disp(MSG_ERROR,"The xact surface does not have any of the regions needed for HARP");
-        return false;
-    }
-
-    ready = true;
+    classesToKeep     = list.empty() ? "plausible" : list;
+    connectionsToKeep = connections;
+    rulesToKeep       = rules;
     return true;
 }
 
-bool Harp::addRegion(Region region, PathwayRule rule)
+bool Harp::isKept(const HarpResult& result) const
 {
-    rule.type = req_entry;
-    rule.side = either;
-    if (!regions->add(rule)) return false;
-    ruleNo[region] = int(regions->prules.size()) - 1;
-    return true;
-}
-
-bool Harp::isInside(Region region, const Point3D& p) const
-{
-    if (ruleNo[region] < 0) return false;
-    Point3D point = p;
-    return regions->isPointInsideRule(point.data(), ruleNo[region]);
-}
-
-bool Harp::isEntering(Region region, const Streamline& streamline) const
-{
-    return (ruleNo[region] >= 0) && regions->isStreamlineEntering(streamline, ruleNo[region]);
-}
-
-HarpClass Harp::classify(const Streamline& streamline) const
-{
-    if (!ready || streamline.empty()) return HARP_UNCLASSIFIED;
-
-    // Find the regions at the ends. A streamline can match several pairs of regions because of segmentation errors. The first one is used.
-    // Regions are checked only when they are needed.
-    const Region endRegions[] = {LN_GM, RN_GM, L_SUB, R_SUB, CER_GM, BS};    // Same order as in HarpClass
-    const int    regionCount  = 6;
-    int8_t begInside[regionCount] = {-1,-1,-1,-1,-1,-1};
-    int8_t endInside[regionCount] = {-1,-1,-1,-1,-1,-1};
-
-    auto begIsIn = [&](int r)->bool {if (begInside[r] < 0) begInside[r] = isInside(endRegions[r], streamline.front()); return begInside[r];};
-    auto endIsIn = [&](int r)->bool {if (endInside[r] < 0) endInside[r] = isInside(endRegions[r], streamline.back());  return endInside[r];};
-
-    int connection = HARP_UNCLASSIFIED;
-    int pair       = HARP_L2_LN_GM___LN_GM;
-
-    for (int i = 0; (i < regionCount) && (connection == HARP_UNCLASSIFIED); i++)
-        for (int j = i; j < regionCount; j++, pair++)
-            if ((begIsIn(i) && endIsIn(j)) || (endIsIn(i) && begIsIn(j))) {
-                connection = pair;
-                break;
-            }
-
-    // L1 classes
-    const bool entersCSF = isEntering(CSF, streamline);
-
-    if (connection == HARP_UNCLASSIFIED) return entersCSF ? HARP_L1_IMPLAUSIBLE_CSF_ENTRY_AND_WM_TERMINATION : HARP_L1_IMPLAUSIBLE_WM_TERMINATION;
-    if (entersCSF)                       return HARP_L1_IMPLAUSIBLE_CSF_ENTRY;
-
-    // L2 classes
-    switch (connection) {
-
-        case HARP_L2_RN_GM___RN_GM:
-            if (isEntering(LN_WM, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ1;
-            if (isEntering(BS, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ5;
-            break;
-
-        case HARP_L2_LN_GM___LN_GM:
-            if (isEntering(RN_WM, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ2;
-            if (isEntering(BS, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ6;
-            break;
-
-        case HARP_L2_LN_GM___BS:
-            if (isEntering(RN_WM, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ3;
-            break;
-
-        case HARP_L2_RN_GM___BS:
-            if (isEntering(LN_WM, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ4;
-            break;
-
-        case HARP_L2_LN_GM___RN_GM:
-            if (isEntering(BS, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ7;
-            break;
-
-        case HARP_L2_BS___BS:
-            if (isEntering(LN_WM, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ8;
-            if (isEntering(RN_WM, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ9;
-            if (isEntering(CER_WM, streamline)) return HARP_L2_IMPLAUSIBLE_TRJ10;
-            break;
-
-        default:
-            break;
-    }
-
-    return HarpClass(connection);
+    if (result.isPlausible())
+        return std::any_of(connectionsToKeep.begin(), connectionsToKeep.end(), [&](const Ends& c) {return connects(result.ends, c[0], c[1]);});
+    return std::any_of(result.brokenRules.begin(), result.brokenRules.end(), [&](int no) {return contains(rulesToKeep, no);});
 }

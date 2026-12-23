@@ -14,12 +14,14 @@ namespace NIBR {
         bool            saveSeedIndex;
         Pathway         pw;
         Params_PTT      params_ptt;
+        Harp            harp;
 
         // Derived parameters
         Tractogram                              tractogram;
         std::vector<int>                        streamlineLength;
         std::vector<int>                        seedIndex;
         TractogramField                         seedIndexField;
+        std::vector<HarpLabel>                  harpLabels;
         std::chrono::steady_clock::time_point   initTime;
         std::chrono::steady_clock::time_point   lastTime;
         bool                                    runtimeLimitReached;
@@ -89,6 +91,9 @@ TractogramField& TRACKER::getSeedIndexField() {
 Seed&       TRACKER::getSeed()      {return TRACKER::seed;}
 Pathway&    TRACKER::getPathway()   {return TRACKER::pw;}
 Params_PTT& TRACKER::getParamsPTT() {return TRACKER::params_ptt;}
+Harp&       TRACKER::getHarp()      {return TRACKER::harp;}
+
+std::vector<HarpLabel>& TRACKER::getHarpLabels() {return TRACKER::harpLabels;}
 
 
 void TRACKER::reset() {
@@ -102,6 +107,7 @@ void TRACKER::reset() {
     clearSeedIndexField();
     seedIndex.clear();
     streamlineLength.clear();
+    harpLabels.clear();
 
     // Reset derived parameters
     tractogram.clear();
@@ -125,6 +131,16 @@ void TRACKER::reset() {
     trackerLogger.log_discard_CANT_MEET_STOP_CONDITION          = 0;
     trackerLogger.log_discard_ENDED_INSIDE_DISCARD_ROI          = 0;
     trackerLogger.log_discard_REACHED_TIME_LIMIT                = 0;
+    trackerLogger.log_discard_HARP_L1                           = 0;
+    trackerLogger.log_discard_HARP_L2                           = 0;
+    trackerLogger.log_discard_HARP_L3                           = 0;
+    trackerLogger.log_discard_HARP_L4                           = 0;
+    trackerLogger.log_discard_HARP_L5                           = 0;
+    trackerLogger.log_discard_HARP_L6                           = 0;
+    trackerLogger.log_discard_HARP_L7                           = 0;
+    trackerLogger.log_discard_HARP_L8                           = 0;
+    trackerLogger.log_discard_HARP_UNKEEP                       = 0;
+    for (auto& count : trackerLogger.log_discard_HARP_RULE) count = 0;
 
     trackerLogger.log_failed_UNKNOWN_REASON                     = 0;
     trackerLogger.log_failed_BY_THE_ALGORITHM_AT_INITIALIZATION = 0;

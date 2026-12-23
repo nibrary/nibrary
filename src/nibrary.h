@@ -8,8 +8,8 @@
 
 // anat
 #include "anat/anatSurf.h"
+#include "anat/harp/prepHarp.h"
 #include "anat/wm/wm.h"
-#include "anat/xact/prepXact.h"
 
 // dMRI
 #include "dMRI/gradient/dMRI_grad.h"
@@ -47,6 +47,8 @@
 #include "dMRI/tractography/mappers/tractogramMap_surfaceIndexer.h"
 
 #include "dMRI/tractography/pathway/harp.h"
+#include "dMRI/tractography/pathway/harpDictionary.h"
+#include "dMRI/tractography/pathway/harpSegmentation.h"
 #include "dMRI/tractography/pathway/pathway.h"
 #include "dMRI/tractography/pathway/parseRule.h"
 

@@ -164,6 +164,27 @@ TEST_CASE("number of seed trials is limited when there is no valid seed")
             }
 }
 
+// Seeds between the two required regions fail in both directions
+TEST_CASE("one-sided filtering tries another seed when the streamline fails the rules")
+{
+    auto countKept = [](int trials) {
+        Pathway pw;
+        REQUIRE(pw.add(sphere(seed, 5, 0, 0, 4.9f)));
+        REQUIRE(pw.oneSided(true));
+        REQUIRE(pw.setSeedTrials(trials));
+        REQUIRE(pw.add(sphere(req_entry, 3, 0, 0, 0.6f)));
+        REQUIRE(pw.add(sphere(req_entry, 7, 0, 0, 0.6f)));
+        REQUIRE(pw.verify());
+        int kept = 0;
+        for (int n=0; n<1000; n++) kept += apply(pw).first;
+        return kept;
+    };
+    const int one = countKept(1);
+    CHECK(one > 200);
+    CHECK(one < 900);
+    CHECK(countKept(50) == 1000);
+}
+
 TEST_CASE("image and surface rules")
 {
     TempDir dir;

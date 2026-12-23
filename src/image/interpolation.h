@@ -38,6 +38,9 @@ namespace NIBR
         static OUT_T     interp_linear_4D_att (NIBR::Image<INP_T>* img, OUT_T* p, int64_t t);
         static void      interp_linear_4D_all (NIBR::Image<INP_T>* img, OUT_T* p, OUT_T* out);
         
+        // Weighted sum of the 8 corners. d is the corner with the smallest indices, s has the strides, and cfs are the weights of the lower sides.
+        static OUT_T     sum_linear           (const INP_T* d, const int64_t* s, const OUT_T* cfs);
+
         static INTERPAT  init_interp_nearest  (NIBR::Image<INP_T>*,     OUT_T*, int64_t*);
         static OUT_T     interp_nearest_3D    (NIBR::Image<INP_T>* img, OUT_T*);
         static OUT_T     interp_nearest_4D_att(NIBR::Image<INP_T>* img, OUT_T* , int64_t );
@@ -90,6 +93,17 @@ namespace NIBR
 
 
     template<typename OUT_T, typename INP_T>
+    inline OUT_T Interpolator<OUT_T,INP_T>::sum_linear(const INP_T* d, const int64_t* s, const OUT_T* cfs)
+    {
+        const int64_t yz = s[1] + s[2];
+
+        const OUT_T w[4] = {cfs[1]*cfs[2], (1-cfs[1])*cfs[2], cfs[1]*(1-cfs[2]), (1-cfs[1])*(1-cfs[2])};
+        auto sumYZ = [&](const INP_T* e) {return w[0]*OUT_T(e[0]) + w[1]*OUT_T(e[s[1]]) + w[2]*OUT_T(e[s[2]]) + w[3]*OUT_T(e[yz]);};
+        return cfs[0]*sumYZ(d) + (1-cfs[0])*sumYZ(d + s[0]);
+    }
+
+
+    template<typename OUT_T, typename INP_T>
     OUT_T Interpolator<OUT_T,INP_T>::interp_linear_3D(NIBR::Image<INP_T>* img, OUT_T* p)
     {
         
@@ -99,14 +113,7 @@ namespace NIBR
         switch (init_interp_linear(img, p, cfs, cor_ijk)) {
         
             case INTERP_INSIDE:
-                return          cfs[0] *   cfs[1] *   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1]-1,cor_ijk[2]-1)]) +
-                             (1-cfs[0])*   cfs[1] *   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1]-1,cor_ijk[2]-1)]) +
-                                cfs[0] *(1-cfs[1])*   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1],  cor_ijk[2]-1)]) +
-                             (1-cfs[0])*(1-cfs[1])*   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1],  cor_ijk[2]-1)]) +
-                                cfs[0] *   cfs[1] *(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1]-1,cor_ijk[2]  )]) +
-                             (1-cfs[0])*   cfs[1] *(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1]-1,cor_ijk[2]  )]) +
-                                cfs[0] *(1-cfs[1])*(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1],  cor_ijk[2]  )]) +
-                             (1-cfs[0])*(1-cfs[1])*(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1],  cor_ijk[2]  )]);
+                return sum_linear(img->data + img->sub2ind(cor_ijk[0]-1, cor_ijk[1]-1, cor_ijk[2]-1), img->s2i, cfs);
                 
             case INTERP_BOUNDARY: {
                 
@@ -146,19 +153,8 @@ namespace NIBR
         
         switch (init_interp_linear(img, p, cfs, cor_ijk)) {
         
-            case INTERP_INSIDE: {
-
-                OUT_T tmp =    cfs[0] *   cfs[1] *   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1]-1, cor_ijk[2]-1, t)]) +
-                            (1-cfs[0])*   cfs[1] *   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1]-1, cor_ijk[2]-1, t)]) +
-                               cfs[0] *(1-cfs[1])*   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1],   cor_ijk[2]-1, t)]) +
-                            (1-cfs[0])*(1-cfs[1])*   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1],   cor_ijk[2]-1, t)]) +
-                               cfs[0] *   cfs[1] *(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1]-1, cor_ijk[2],   t)]) +
-                            (1-cfs[0])*   cfs[1] *(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1]-1, cor_ijk[2],   t)]) +
-                               cfs[0] *(1-cfs[1])*(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1],   cor_ijk[2],   t)]) +
-                            (1-cfs[0])*(1-cfs[1])*(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1],   cor_ijk[2],   t)]);
-
-                return tmp;
-            }
+            case INTERP_INSIDE:
+                return sum_linear(img->data + img->sub2ind(cor_ijk[0]-1, cor_ijk[1]-1, cor_ijk[2]-1, t), img->s2i, cfs);
                 
             case INTERP_BOUNDARY: {
                 
@@ -196,18 +192,27 @@ namespace NIBR
         
         switch (init_interp_linear(img, p, cfs, cor_ijk)) {
         
-            case INTERP_INSIDE:
-                for (int64_t c=0; c<img->valCnt; c++) {
-                    out[c] =   cfs[0] *   cfs[1] *   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1]-1, cor_ijk[2]-1, c)]) +
-                            (1-cfs[0])*   cfs[1] *   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1]-1, cor_ijk[2]-1, c)]) +
-                               cfs[0] *(1-cfs[1])*   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1],   cor_ijk[2]-1, c)]) +
-                            (1-cfs[0])*(1-cfs[1])*   cfs[2] *OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1],   cor_ijk[2]-1, c)]) +
-                               cfs[0] *   cfs[1] *(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1]-1, cor_ijk[2],   c)]) +
-                            (1-cfs[0])*   cfs[1] *(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1]-1, cor_ijk[2],   c)]) +
-                               cfs[0] *(1-cfs[1])*(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0]-1, cor_ijk[1],   cor_ijk[2],   c)]) +
-                            (1-cfs[0])*(1-cfs[1])*(1-cfs[2])*OUT_T(img->data[img->sub2ind(cor_ijk[0],   cor_ijk[1],   cor_ijk[2],   c)]);
+            case INTERP_INSIDE: {
+
+                const INP_T* d[8];
+                OUT_T        w[8];
+                for (int n=0; n<8; n++) {
+                    const int x = n & 1, y = (n >> 1) & 1, z = n >> 2;
+                    d[n] = img->data + img->sub2ind(cor_ijk[0]-1+x, cor_ijk[1]-1+y, cor_ijk[2]-1+z);
+                    w[n] = (x ? 1-cfs[0] : cfs[0]) * (y ? 1-cfs[1] : cfs[1]) * (z ? 1-cfs[2] : cfs[2]);
                 }
+
+                auto sum = [&](int64_t i) {
+                    return w[0]*OUT_T(d[0][i]) + w[1]*OUT_T(d[1][i]) + w[2]*OUT_T(d[2][i]) + w[3]*OUT_T(d[3][i]) +
+                           w[4]*OUT_T(d[4][i]) + w[5]*OUT_T(d[5][i]) + w[6]*OUT_T(d[6][i]) + w[7]*OUT_T(d[7][i]);
+                };
+
+                // Compilers can vectorize the first loop, which is for values that are next to each other in the memory
+                const int64_t valCnt = img->valCnt, step = img->s2i[3];
+                if (step == 1)  for (int64_t c=0; c<valCnt; c++) out[c] = sum(c);
+                else            for (int64_t c=0; c<valCnt; c++) out[c] = sum(c*step);
                 break;
+            }
                 
             case INTERP_BOUNDARY: {
                 

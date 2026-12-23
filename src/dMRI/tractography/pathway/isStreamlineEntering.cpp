@@ -2,35 +2,42 @@
 
 using namespace NIBR;
 
-// Returns true if the streamline enters the region of the rule, i.e. if it starts inside or if one of its segments enters.
-// This is the same check that seedlessProcess does for the req_entry rule.
-bool NIBR::Pathway::isStreamlineEntering(const Streamline& streamline, int ruleNo) {
-
-    if (streamline.empty()) return false;
+template<typename Check>
+static bool isAnySegment(const Streamline& streamline, Check check) {
 
     // Points are copied, because LineSegment needs pointers that are not const
-    Point3D beg = streamline[0];
-    Point3D end;
-
-    if (isPointInsideRule(beg.data(), ruleNo)) return true;
-
+    Point3D beg, end;
     LineSegment segment;
+    segment.beg = beg.data();
+    segment.end = end.data();
 
     for (std::size_t n = 1; n < streamline.size(); n++) {
 
-        end         = streamline[n];
-        segment.beg = beg.data();
-        segment.end = end.data();
+        beg = streamline[n-1];
+        end = streamline[n];
 
         vec3sub(segment.dir, segment.end, segment.beg);
         segment.len = norm(segment.dir);
         normalize(segment.dir);
 
-        if (std::get<0>(isSegmentEntering(segment, ruleNo))) return true;
-
-        beg = end;
+        if (check(segment)) return true;
     }
 
     return false;
 
+}
+
+// Same check as in seedlessProcess for the req_entry rule
+bool NIBR::Pathway::isStreamlineEntering(const Streamline& streamline, int ruleNo) {
+    if (streamline.empty()) return false;
+    Point3D first = streamline.front();
+    return isPointInsideRule(first.data(), ruleNo) ||
+           isAnySegment(streamline, [&](const LineSegment& segment) {return std::get<0>(isSegmentEntering(segment, ruleNo));});
+}
+
+bool NIBR::Pathway::isStreamlineExiting(const Streamline& streamline, int ruleNo) {
+    if (streamline.empty()) return false;
+    Point3D first = streamline.front();
+    return !isPointInsideRule(first.data(), ruleNo) ||
+           isAnySegment(streamline, [&](const LineSegment& segment) {return std::get<0>(isSegmentExiting(segment, ruleNo));});
 }

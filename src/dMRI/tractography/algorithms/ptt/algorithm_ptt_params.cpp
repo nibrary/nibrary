@@ -134,43 +134,24 @@ bool Params_PTT::update() {
 
 }
 
-float Params_PTT::getSuperbias(float* p) {
+bool Params_PTT::hasSuperbias(float* p, float radius) {
 
-	float   ijk[3];
-	int64_t nearest[3];
+	float ijk[3];
 	img_bias->to_ijk(p,ijk);
-	img_bias->to_ijk(p,nearest);
+	radius /= img_bias->smallestPixDim;
 
-	if (!img_bias->isInside(nearest) || !std::isfinite((*img_bias)(nearest[0],nearest[1],nearest[2]))) return NAN;
+	for (int64_t k = std::round(ijk[2]-radius); k <= std::round(ijk[2]+radius); k++)
+		for (int64_t j = std::round(ijk[1]-radius); j <= std::round(ijk[1]+radius); j++)
+			for (int64_t i = std::round(ijk[0]-radius); i <= std::round(ijk[0]+radius); i++)
+				if (img_bias->isInside(i,j,k) && std::isfinite((*img_bias)(i,j,k))) return true;
 
-	float sum       = 0;
-	float weightSum = 0;
+	return false;
 
-	for (int n = 0; n < 8; n++) {
+}
 
-		int64_t corner[3];
-		float   weight = 1;
-
-		for (int d = 0; d < 3; d++) {
-			const int64_t low  = std::floor(ijk[d]);
-			const float   frac = ijk[d] - low;
-			const bool    high = (n >> d) & 1;
-			corner[d] = low + high;
-			weight   *= high ? frac : (1.0f - frac);
-		}
-
-		if ((weight <= 0) || !img_bias->isInside(corner)) continue;
-
-		const float val = (*img_bias)(corner[0],corner[1],corner[2]);
-		if (!std::isfinite(val)) continue;
-
-		sum       += weight*val;
-		weightSum += weight;
-
-	}
-
-	return (weightSum > 0) ? std::clamp(sum/weightSum, 0.0f, 1.0f) : NAN;
-
+float Params_PTT::getSuperbias(float* p) {
+	const float bias = img_bias->interpIgnoringNaN(p);
+	return std::isnan(bias) ? NAN : std::clamp(bias, 0.0f, 1.0f);
 }
 
 void Params_PTT::clear() {

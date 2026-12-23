@@ -42,6 +42,27 @@ TEST_CASE("geometry of an open box")
     CHECK(box.overconnectedEdges.empty());
 }
 
+TEST_CASE("closedness of surfaces with several parts")
+{
+    // Results must be the same when they are asked again
+    auto check = [](Surface s, bool expected, OpenOrClosed state) {
+        for (int n = 0; n < 2; n++) {
+            CHECK(s.isClosed()     == expected);
+            CHECK(s.openOrClosed   == state);
+            CHECK(s.comp.size()    == 2);
+        }
+    };
+
+    const Surface closed = makeBox(1), open = makeOpenBox();
+    Surface farClosed = makeBox(1), farOpen = makeOpenBox();
+    for (int n = 0; n < farClosed.nv; n++) farClosed.vertices[n][0] += 10;
+    for (int n = 0; n < farOpen.nv;   n++) farOpen.vertices[n][0]   += 10;
+
+    check(surfMerge(closed, farClosed), true,  CLOSED);
+    check(surfMerge(open,   farOpen),   false, OPEN);
+    check(surfMerge(closed, farOpen),   false, OPENANDCLOSED);
+}
+
 TEST_CASE("shape primitives")
 {
     Surface sphere = makeSphere(5, 64);

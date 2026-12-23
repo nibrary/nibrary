@@ -3,7 +3,6 @@
 #include "base/nibr.h"
 #include "pathway.h"
 #include "pathwayRule.h"
-#include "anat/xact/prepXact.h"
 
 
 // Handles following cases, otherwise returns false.
@@ -32,7 +31,21 @@ namespace NIBR {
 std::vector<PathwayRule> parsePathwayInput(std::vector<std::string> inp);
 PathwayRule              parseSeedInput   (std::vector<std::string> inp);
 
+enum TrackOption {
+    TRACK_INTRACORTICAL       = 1,      // GM
+    TRACK_CRANIAL             = 2,      // BG
+    TRACK_SUBCORTICAL_DEADEND = 4,      // SUB
+    TRACK_ABNORMALITY_DEADEND = 8       // ABN
+};
+
+// Makes the seed and the rules for tracking from a surface or image created with prepHarp:
+//    seed:                WM, BS, SUB, ABN
+//    ends:                all regions with "can end" in harpDefinitions.h
+//    discard_if_enters:   CSF
+//    stop_after_entry:    GM, BG
+// With an option, there are also seeds in its region, and streamlines can go through it but they stop before exiting.
+// It is an error if the segmentation does not have the region of an option.
 // [success,seed,rules]
-std::tuple<bool,PathwayRule,std::vector<PathwayRule>> parseXactInput(std::string xact_fname, XactTrackOption options);
+std::tuple<bool,PathwayRule,std::vector<PathwayRule>> parseHarpInput(std::string harp_fname, int options = 0);
 
 }

@@ -25,7 +25,7 @@ Propagation_Decision TrackWith_PTT::rejectionSample() {
 
 		curve->getCandidate();
 
-		float dataSupport = std::pow(curve->likelihood,dataSupportExponent);
+		float dataSupport = applyExponent(curve->likelihood);
 
 		if (dataSupport > posteriorMax) {
 			// disp(MSG_DEBUG,"curve->likelihood (failed): %f", curve->likelihood);
@@ -53,7 +53,7 @@ Propagation_Decision TrackWith_PTT::sampleFromCDF() {
 
 	// Calculate data support for each vertex of the k1-k2 disc 
 	for (int n = 0; n < p.cdfVertCnt; n++) {
-		cdfVertVal[n] = std::pow(curve->calcDataSupport(cdfk1k2->at(n).first,cdfk1k2->at(n).second),dataSupportExponent);
+		cdfVertVal[n] = applyExponent(curve->calcDataSupport(cdfk1k2->at(n).first,cdfk1k2->at(n).second));
 	}
 
 	// Calculate the data support for each face (sum of face vertices)
@@ -106,7 +106,7 @@ Propagation_Decision TrackWith_PTT::sampleFromCDF() {
 		float k1t = cdfk1k2->at(f[0]).first  + r1 * (cdfk1k2->at(f[1]).first -cdfk1k2->at(f[0]).first ) + r2 * (cdfk1k2->at(f[2]).first -cdfk1k2->at(f[0]).first );
 		float k2t = cdfk1k2->at(f[0]).second + r1 * (cdfk1k2->at(f[1]).second-cdfk1k2->at(f[0]).second) + r2 * (cdfk1k2->at(f[2]).second-cdfk1k2->at(f[0]).second);
 
-		float dataSupport = std::pow(curve->calcDataSupport(k1t,k2t),dataSupportExponent);
+		float dataSupport = applyExponent(curve->calcDataSupport(k1t,k2t));
 
 		if (modMinDataSupport<=dataSupport) {
             // This candidate is now selected and it will be propagated

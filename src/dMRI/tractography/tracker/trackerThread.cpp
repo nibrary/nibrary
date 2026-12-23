@@ -6,10 +6,10 @@
 
 using namespace NIBR;
 
-TrackingThread::TrackingThread(int _id) 
+TrackingThread::TrackingThread(int _id, int _threadId) 
 {
 	id 		 = _id;
-	threadId = _id % TRACKER::nThreads;
+	threadId = _threadId;
 	init();
 }
 
@@ -84,6 +84,7 @@ bool TrackingThread::track(TractogramWriter* writer)
 	reset();
 
 	int trialNo = 0;
+	HarpLabel harpLabel = HARP_NOT_CHECKED;
 
 	walker = TRACKER::pw.createWalker(&streamline,trialNo); // walker = NULL after reset(), so this is OK.
 
@@ -202,8 +203,11 @@ bool TrackingThread::track(TractogramWriter* writer)
 
 			};
 
+			// Checking the time at each step is slow
+			auto isTimeUp = [&]()->bool {return ((propCounter % method->appendInterval()) == 0) && hitTimeLimit(walker);};
+
 			// Track first side
-			while ( (walker->action == CONTINUE) && (algDecision == PROP_CONTINUE) && !hitTimeLimit(walker) ) {
+			while ( (walker->action == CONTINUE) && (algDecision == PROP_CONTINUE) && !isTimeUp() ) {
 				algProp();
 				// disp(MSG_DEBUG, "propCounter: %d",propCounter);
 			}
@@ -253,7 +257,7 @@ bool TrackingThread::track(TractogramWriter* writer)
 						propCounter = 0;
 
 						// Track other side
-						while ( (walker->action == CONTINUE) && (algDecision == PROP_CONTINUE) && !hitTimeLimit(walker) ) {
+						while ( (walker->action == CONTINUE) && (algDecision == PROP_CONTINUE) && !isTimeUp() ) {
 							algProp();
 							// disp(MSG_DEBUG, "propCounter: %d",propCounter);
 						}
@@ -299,6 +303,27 @@ bool TrackingThread::track(TractogramWriter* writer)
 		}
 
 		if ( (walker->action != DISCARD) && (walker->action != FAIL)) walker->action = KEEP;
+
+		if (TRACKER::harp.isReady()) {
+
+			auto discardByHarp = [&](const HarpResult& result) {
+				walker->action 			 = DISCARD;
+				walker->discardingReason = result.isPlausible() ? DISCARDED_BY_HARP_UNKEEP : DiscardingReason(DISCARDED_BY_HARP_L1 + result.level - 1);
+				harpLabel 				 = result.getLabel();
+				for (int no : result.brokenRules) TRACKER::trackerLogger.log_discard_HARP_RULE[no].fetch_add(1);
+			};
+
+			if (walker->action == KEEP) {
+				const HarpResult result = TRACKER::harp.evaluate(streamline);
+				harpLabel = result.getLabel();
+				if (!TRACKER::harp.isKept(result)) discardByHarp(result);
+
+			// The pathway rules of HARP discard most of the implausible streamlines before they are complete, e.g. when they enter CSF
+			} else if ( (walker->action == DISCARD) && ((walker->discardingReason == DISCARD_REGION_REACHED) || (walker->discardingReason == REQUIRED_ROI_NOT_MET)) ) {
+				const HarpResult result = TRACKER::harp.evaluateUnfinished(streamline, walker->discardingReason == REQUIRED_ROI_NOT_MET);
+				if (!result.brokenRules.empty() && !TRACKER::harp.isKept(result)) discardByHarp(result);
+			}
+		}
         
         // At this point tracking of the streamline is complete and one of the following decisions is made:
         // - DISCARD
@@ -339,6 +364,42 @@ bool TrackingThread::track(TractogramWriter* writer)
 			case REACHED_TIME_LIMIT:
 				disp(MSG_DEBUG, "REACHED_TIME_LIMIT");
 				TRACKER::trackerLogger.log_discard_REACHED_TIME_LIMIT.fetch_add(1);
+				break;
+			case DISCARDED_BY_HARP_L1:
+				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L1: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+				TRACKER::trackerLogger.log_discard_HARP_L1.fetch_add(1);
+				break;
+			case DISCARDED_BY_HARP_L2:
+				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L2: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+				TRACKER::trackerLogger.log_discard_HARP_L2.fetch_add(1);
+				break;
+			case DISCARDED_BY_HARP_L3:
+				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L3: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+				TRACKER::trackerLogger.log_discard_HARP_L3.fetch_add(1);
+				break;
+			case DISCARDED_BY_HARP_L4:
+				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L4: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+				TRACKER::trackerLogger.log_discard_HARP_L4.fetch_add(1);
+				break;
+			case DISCARDED_BY_HARP_L5:
+				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L5: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+				TRACKER::trackerLogger.log_discard_HARP_L5.fetch_add(1);
+				break;
+			case DISCARDED_BY_HARP_L6:
+				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L6: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+				TRACKER::trackerLogger.log_discard_HARP_L6.fetch_add(1);
+				break;
+			case DISCARDED_BY_HARP_L7:
+				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L7: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+				TRACKER::trackerLogger.log_discard_HARP_L7.fetch_add(1);
+				break;
+			case DISCARDED_BY_HARP_L8:
+				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L8: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+				TRACKER::trackerLogger.log_discard_HARP_L8.fetch_add(1);
+				break;
+			case DISCARDED_BY_HARP_UNKEEP:
+				disp(MSG_DEBUG, "DISCARDED_BY_HARP_UNKEEP: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+				TRACKER::trackerLogger.log_discard_HARP_UNKEEP.fetch_add(1);
 				break;
 			default:
 				break;
@@ -390,6 +451,8 @@ bool TrackingThread::track(TractogramWriter* writer)
 				}
 
 				TRACKER::currentCount++;
+
+				if (TRACKER::harp.isReady()) TRACKER::harpLabels.push_back(harpLabel);
 
 				if (TRACKER::saveSeedIndex) {
 					TRACKER::seedIndex.push_back(walker->seedInd);

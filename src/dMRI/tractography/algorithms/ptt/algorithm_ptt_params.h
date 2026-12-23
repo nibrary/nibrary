@@ -43,10 +43,6 @@ public:
 	void needsUpdate() {pttIsReady = false;}
 	void clear();
 	bool update();
-
-	// Returns the superbias at p, which is between 0 and 1. Returns NAN if the voxel that p is in, is NAN, or if p is outside the image.
-	// Values are linearly interpolated using only the voxels that are not NAN.
-	float getSuperbias(float* p);
 	void print();
 
 	// FOD options in Trekker
@@ -103,6 +99,11 @@ public:
 	// Superpeak options
 	std::string           	    img_peaks_path{""};
 	std::string           	    img_bias_path{""};    // Superbias is between 0 and 1. Superpeaks are only used where it is not NAN.
+
+	// Returns the superbias at p, which is between 0 and 1. Returns NAN if the voxel that p is in, is NAN, or if p is outside the image.
+	// Values are linearly interpolated using only the voxels that are not NAN.
+	float getSuperbias(float* p);
+	bool  hasSuperbias(float* p, float radius);	// Returns false if superbias is NAN everywhere within the given distance (mm) to p
 
 	// Parameters that change with the superbias. The first value is used where the superbias is 1, i.e., at the cortex,
 	// and the second value is used where it is 0, i.e., next to deep white matter. Names are the same as those in toRefresh.

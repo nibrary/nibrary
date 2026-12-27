@@ -11,7 +11,7 @@ TEST_SUITE_BEGIN("harp");
 using R = HarpRegion;
 
 // Each region is a box, which can be reached along a direction without touching the others
-struct Region { HarpRegion label; Point3D center; Point3D far; };
+struct Region { HarpRegion label; Point3D center; Point3D farPoint; };
 
 static const Region leftWM    {R::LN_WM,   {-20,  0,  0}, {-120,   0,   0}};
 static const Region rightWM   {R::RN_WM,   { 20,  0,  0}, { 120,   0,   0}};
@@ -97,9 +97,9 @@ static Streamline makePath(const std::vector<Point3D>& corners, float step)
 // Connects two regions, and visits the others on the way
 static Streamline connect(const Region& beg, const Region& end, const std::vector<Region>& visit = {}, float step = 0.7f)
 {
-    std::vector<Point3D> corners = {beg.center, beg.far};
-    for (const auto& r : visit) corners.insert(corners.end(), {r.far, r.center, r.far});
-    corners.insert(corners.end(), {end.far, end.center});
+    std::vector<Point3D> corners = {beg.center, beg.farPoint};
+    for (const auto& r : visit) corners.insert(corners.end(), {r.farPoint, r.center, r.farPoint});
+    corners.insert(corners.end(), {end.farPoint, end.center});
     return makePath(corners, step);
 }
 
@@ -262,10 +262,10 @@ TEST_CASE("unfinished streamlines")
 
     auto broken = [&](const Streamline& s, bool hasEnded) {return harp.evaluateUnfinished(s, hasEnded).brokenRules;};
 
-    const Streamline toWM  = makePath({leftSub.center, leftSub.far, leftWM.far, leftWM.center}, 0.7f);
-    const Streamline toCSF = makePath({leftWM.center, leftWM.far, csf.far, csf.center}, 0.7f);
-    const Streamline toGM  = makePath({leftWM.center, leftWM.far, leftGM.far, leftGM.center}, 0.7f);
-    const Streamline toOut = makePath({leftWM.center, leftWM.far}, 0.7f);
+    const Streamline toWM  = makePath({leftSub.center, leftSub.farPoint, leftWM.farPoint, leftWM.center}, 0.7f);
+    const Streamline toCSF = makePath({leftWM.center, leftWM.farPoint, csf.farPoint, csf.center}, 0.7f);
+    const Streamline toGM  = makePath({leftWM.center, leftWM.farPoint, leftGM.farPoint, leftGM.center}, 0.7f);
+    const Streamline toOut = makePath({leftWM.center, leftWM.farPoint}, 0.7f);
 
     CHECK(broken(toWM,  true)  == Rules{3});
     CHECK(broken(toWM,  false) == Rules{});
@@ -896,13 +896,13 @@ TEST_CASE("inputs are used as they are")
     Quiet quiet;
 
     // Left white matter with a hole, which is made with a box that has normals pointing inwards
-    Surface big = makeBox(20), small = makeBox(5);
+    Surface big = makeBox(20), smallBox = makeBox(5);
     std::vector<std::vector<float>> vertices;
     std::vector<std::vector<int>>   faces;
     for (int n = 0; n < big.nv;   n++) vertices.push_back({big.vertices[n][0],   big.vertices[n][1],   big.vertices[n][2]});
-    for (int n = 0; n < small.nv; n++) vertices.push_back({small.vertices[n][0], small.vertices[n][1], small.vertices[n][2]});
+    for (int n = 0; n < smallBox.nv; n++) vertices.push_back({smallBox.vertices[n][0], smallBox.vertices[n][1], smallBox.vertices[n][2]});
     for (int n = 0; n < big.nf;   n++) faces.push_back({big.faces[n][0], big.faces[n][1], big.faces[n][2]});
-    for (int n = 0; n < small.nf; n++) faces.push_back({big.nv + small.faces[n][0], big.nv + small.faces[n][2], big.nv + small.faces[n][1]});
+    for (int n = 0; n < smallBox.nf; n++) faces.push_back({big.nv + smallBox.faces[n][0], big.nv + smallBox.faces[n][2], big.nv + smallBox.faces[n][1]});
 
     Surface hollow(vertices, faces);
     TempDir dir;
@@ -986,13 +986,13 @@ TEST_CASE("streamlines that are never in the brain")
     TempDir dir;
 
     // Background is a large box with a hole, which has the brain
-    Surface big = makeBox(40), small = makeBox(10);
+    Surface big = makeBox(40), smallBox = makeBox(10);
     std::vector<std::vector<float>> vertices;
     std::vector<std::vector<int>>   faces;
     for (int n = 0; n < big.nv;   n++) vertices.push_back({big.vertices[n][0],   big.vertices[n][1],   big.vertices[n][2]});
-    for (int n = 0; n < small.nv; n++) vertices.push_back({small.vertices[n][0], small.vertices[n][1], small.vertices[n][2]});
+    for (int n = 0; n < smallBox.nv; n++) vertices.push_back({smallBox.vertices[n][0], smallBox.vertices[n][1], smallBox.vertices[n][2]});
     for (int n = 0; n < big.nf;   n++) faces.push_back({big.faces[n][0], big.faces[n][1], big.faces[n][2]});
-    for (int n = 0; n < small.nf; n++) faces.push_back({big.nv + small.faces[n][0], big.nv + small.faces[n][2], big.nv + small.faces[n][1]});
+    for (int n = 0; n < smallBox.nf; n++) faces.push_back({big.nv + smallBox.faces[n][0], big.nv + smallBox.faces[n][2], big.nv + smallBox.faces[n][1]});
     Surface outside(vertices, faces);
 
     const Point3D left = {-30,0,0}, right = {30,0,0}, top = {0,30,0}, center = {0,0,0};
@@ -1076,8 +1076,8 @@ TEST_CASE("streamlines can end in the background")
     CHECK(brokenRules(harp, connect(leftWM, outside))               == Rules{3});  // White matter end is still wrong
 
     // Ends in the gaps between the regions are kept, because it is not known what is there
-    CHECK(brokenRules(harp, makePath({leftGM.center, leftGM.far}, 1)) == Rules{});
-    CHECK(classify(harp, makePath({leftGM.center, leftGM.far}, 1))     == L(201, 99999));
+    CHECK(brokenRules(harp, makePath({leftGM.center, leftGM.farPoint}, 1)) == Rules{});
+    CHECK(classify(harp, makePath({leftGM.center, leftGM.farPoint}, 1))     == L(201, 99999));
 
     // The rest of the regions outside of the brain, e.g. eyes
     regions.push_back({R::OTH, {90,0,0}, {90,120,0}});
@@ -1089,10 +1089,10 @@ TEST_CASE("streamlines can end in the background")
     regions.pop_back();
 
     // Other regions are used first if they overlap with the background
-    regions.back() = {R::BG, brainStem.center, outside.far};
+    regions.back() = {R::BG, brainStem.center, outside.farPoint};
     REQUIRE(initHarp(harp, regions));
     CHECK(harp.evaluate({brainStem.center}).ends[0] == R::BS);
-    regions.back() = {R::BG, leftWM.center, outside.far};
+    regions.back() = {R::BG, leftWM.center, outside.farPoint};
     REQUIRE(initHarp(harp, regions));
     CHECK(harp.evaluate({leftWM.center}).ends[0]    == R::BG);
 }
@@ -1229,6 +1229,20 @@ TEST_CASE("files created with prepHarp")
                 Harp harp;
                 REQUIRE(harp.init(fname));
                 CHECK(harp.getLevel() == level);
+
+                // The fast inside test gives the same results
+                HarpSegmentation fast;
+                Harp             fastHarp;
+                REQUIRE(fast.read(fname, true));
+                REQUIRE(fastHarp.init(fname, true));
+                std::mt19937 gen(1);
+                std::uniform_real_distribution<float> x(0, list.size()*10.0f), yz(0, 10);
+                for (int n = 0; n < 200; n++) {
+                    const Point3D a = {x(gen), yz(gen), yz(gen)}, b = {x(gen), yz(gen), yz(gen)};
+                    for (HarpRegion r : list) CHECK(fast.isInside(r, a) == s.isInside(r, a));
+                    const Streamline line = makeLine(a, b, 50);
+                    CHECK(fastHarp.evaluate(line).getLabel() == harp.evaluate(line).getLabel());
+                }
             });
         }
     }
@@ -1523,6 +1537,94 @@ TEST_CASE("streamlines that are discarded at their seed")
     CHECK(pw.pathwayLog.log_discard_HARP_RULE[3]         >  900);
     CHECK(pw.pathwayLog.log_discard_HARP_RULE[3] + pw.pathwayLog.log_discard_IMPROPER_SEED == 1000); // Seeds can also be very close to an edge
     CHECK(pw.pathwayLog.log_discard_REQUIRED_ROI_NOT_MET == 0);
+}
+
+TEST_CASE("ends that are slightly outside of a region")
+{
+    TempDir dir;
+
+    // Gray matter shares a face with the white matter, and there is nothing next to the subcortex. The faces are at x = 0, where coordinates are precise.
+    Surface surf;
+    std::vector<int> labels;
+    for (const auto& [region, x0, x1] : std::vector<std::tuple<R, float, float>>{{R::LN_GM, -4, 0}, {R::LN_WM, 0, 4}, {R::L_SUB, -4, 0}}) {
+        const float y = (region == R::L_SUB) ? 10 : 0;
+        const Surface box = surfMakeBox({x0, x1, y-2, y+2, -2, 2});
+        labels.insert(labels.end(), box.nv, int(region));
+        surf = surfMerge(surf, box);
+    }
+    writeHarp(dir / "harp.vtk", surf, labels);
+
+    for (bool isFast : {false, true}) {
+        INFO("fast: ", isFast);
+        Harp harp;
+        REQUIRE(harp.init(dir / "harp.vtk", isFast));
+        auto evaluate = [&](float x, float y) {return harp.evaluate({{-2,0.1f,0.2f}, {x,y,0.2f}});};
+
+        CHECK(evaluate(-0.00005f, 10.1f).ends[1] == R::L_SUB);
+        CHECK(evaluate( 0.00005f, 10.1f).ends[1] == R::UNKNOWN);
+
+        // This end is in the white matter
+        CHECK(evaluate( 0.00005f, 0.1f).ends[1] == R::UNKNOWN);
+        CHECK(evaluate( 0.00005f, 0.1f).brokenRules == std::vector<int>{3});
+    }
+}
+
+TEST_CASE("seeds of the pathway with HARP")
+{
+    TempDir dir;
+
+    // Regions are next to each other along x, so what is left of a streamline depends on its seed
+    Surface surf;
+    std::vector<int> labels;
+    for (const auto& [region, x0, x1] : std::vector<std::tuple<R, float, float>>{{R::RN_GM, 0, 10}, {R::BS, 10, 20}, {R::RN_GM, 20, 30}, {R::RN_WM, 30, 34}, {R::LN_GM, 34, 50}}) {
+        const Surface box = surfMakeBox({x0, x1, -2, 2, -2, 2});
+        labels.insert(labels.end(), box.nv, int(region));
+        surf = surfMerge(surf, box);
+    }
+    writeHarp(dir / "harp.vtk", surf, labels);
+    Harp harp;
+    REQUIRE(harp.init(dir / "harp.vtk"));
+
+    auto apply = [&](const Streamline& line, int options, int seedTrials, const std::string& keep = "plausible") {
+        auto [success, seed, rules] = parseHarpInput(dir / "harp.vtk", options);
+        REQUIRE(success);
+        REQUIRE(harp.setClassesToKeep(keep));
+        Pathway pw;
+        pw.enableTracking(false);
+        REQUIRE(pw.add(seed));
+        REQUIRE(pw.setSeedTrials(seedTrials));
+        for (const auto& r : rules) REQUIRE(pw.add(r));
+        pw.setHarp(&harp);
+        Tractogram batch(500, line);
+        pw.startLogger(int(batch.size()));
+        pw.hideLogger();
+        const Tractogram out = std::get<0>(pw.apply(batch, false));
+        pw.stopLogger();
+        CHECK(batch[0].size() == line.size());                                                  // The input does not change
+        CHECK(pw.pathwayLog.log_discard_HARP_RULE[8] == pw.pathwayLog.log_discard_HARP_L2);     // Each streamline is counted once
+        return out;
+    };
+
+    // Only a small part is in the white matter, but the gray matter is not used for the seeds
+    const Streamline through = makeLine({21.37f,0.1f,0.2f}, {47.37f,0.1f,0.2f}, 27);
+    Tractogram out = apply(through, TRACK_INTRACORTICAL, 100);
+    CHECK(out.size() == 500);
+    for (const auto& s : out) CHECK(s.size() == through.size());
+
+    // These are only in the gray matter
+    const Streamline within = makeLine({36.37f,0.1f,0.2f}, {47.37f,0.1f,0.2f}, 12);
+    out = apply(within, TRACK_INTRACORTICAL, 100);
+    CHECK(out.size() == 500);
+    for (const auto& s : out) CHECK(s.size() == within.size());
+    CHECK(apply(within, 0, 100).empty());
+
+    // With a seed in the brain stem, both ends are in RN_GM. This is implausible (rule 8), but there are other seeds.
+    const Streamline longer = makeLine({2.37f,0.1f,0.2f}, {47.37f,0.1f,0.2f}, 46);
+    const size_t once = apply(longer, 0, 1).size();
+    CHECK(once > 50);
+    CHECK(once < 450);
+    CHECK(apply(longer, 0, 100).size() == 500);
+    CHECK(apply(longer, 0, 100, "trj5").size() < 500);      // Other seeds are not used to find an implausible part
 }
 
 TEST_CASE("anatomical rules without any region are left out")

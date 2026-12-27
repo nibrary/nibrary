@@ -89,6 +89,18 @@ std::vector<Surface> NIBR::fsAseg2CerebellumSurf(Image<int>& asegImg, float dist
 
     Surface mask_opening = surfDiff(cer_mask_closed, cer_mask_open);
 
+    // Close the small extra openings, which don't have a counterpart in the white matter
+    Surface wm_open(cer_wm_open,true);
+    wm_open.computeBoundaries();
+    const size_t openingCount = wm_open.boundaries.size();
+
+    auto areas = mask_opening.calcAreasOfConnectedComponents();
+    std::sort(areas.begin(), areas.end(), std::greater<double>());
+    if ((openingCount > 0) && (areas.size() > openingCount)) {
+        mask_opening  = surfRemoveSmallConnectedComponents(mask_opening, 0.5*(areas[openingCount-1] + areas[openingCount]));
+        cer_mask_open = surfDiff(cer_mask_closed, mask_opening);
+    }
+
     // Create opening labels
     auto createOpeningLabel = [&](Surface& inp, Surface& opening)->void {
 

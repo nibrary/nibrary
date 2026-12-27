@@ -33,7 +33,7 @@ namespace NIBR
 
     public:
 
-        bool init(const std::string& fname);        // Keeps the selected classes
+        bool init(const std::string& fname, bool fastInsideTest = false);   // Keeps the selected classes. See Surface::useFastInsideTest.
         bool isReady() const {return !usedRules.empty();}
         void clear()         {*this = Harp();}
 

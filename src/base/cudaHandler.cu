@@ -58,7 +58,6 @@ void NIBR::CUDAHANDLER::CUDA_PRINT_INFO()
     std::cout << "\033[32m";
     std::cout << "Device count:                 " << devCount << " (Using device #" << devNo << ")" <<std::endl;
     std::cout << "name (major,minor):           " << cuda_dev_prop.name << " (" << cuda_dev_prop.major << "." << cuda_dev_prop.minor << ")" << std::endl;
-    std::cout << "computeMode:                  " << cuda_dev_prop.computeMode << std::endl;
     std::cout << "totalGlobalMem:               " << cuda_dev_prop.totalGlobalMem/1024/1024/1024 << " GB"<< std::endl;
     std::cout << "sharedMemPerBlock:            " << cuda_dev_prop.sharedMemPerBlock/1024 << " KB"<< std::endl;
     std::cout << "regsPerBlock:                 " << cuda_dev_prop.regsPerBlock << " 32-bit registers"<< std::endl;

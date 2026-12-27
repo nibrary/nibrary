@@ -176,11 +176,14 @@ namespace NIBR
         int                        seedInd;
         std::vector<float>         seedRange;
         bool                       seedInserted;
+        int                        seedCount{0};              // Number of seeds that were tried
+        bool                       avoidStopRegions{false};   // Seeds are not picked in the regions that streamlines can't exit, i.e. stop_before_exit
         float                      begInd;
         float                      endInd;
         LineSegment                segment;
         float                      segStopLength;
         float                      trackedLength;
+        float                      firstEnd[3]{0,0,0};        // End that was reached first. Only used when filtering
         
         TerminationReason          terminationReasonSideA;
         TerminationReason          terminationReasonSideB;
@@ -190,6 +193,7 @@ namespace NIBR
         
         std::vector<Entry_Status>  entry_status;
         std::vector<bool>          isDone;
+        std::vector<Surface::LastPoint> lastPoint;    // For each rule
     };
 
     class Pathway {
@@ -213,6 +217,7 @@ namespace NIBR
         bool    skipSeed(bool p)      {skipSeedROI = p;                                           isVerified = false; return verify();}
         // bool    noEdgeSeed(bool p)    {noEdgeSeeds = p;                                           isVerified = false; return verify();}
         bool    setSeedTrials(int p)  {seedTrials = p;                                            isVerified = false; return verify();}
+        bool    useFastInsideTest(bool p) {fastInsideTest = p;                                    isVerified = false; return verify();}    // For closed surfaces, see Surface::useFastInsideTest. Default is false.
 
         // Rules
         std::vector<PathwayRule>    prules;
@@ -224,6 +229,7 @@ namespace NIBR
         bool                        skipSeedROI;
         // bool                        noEdgeSeeds;
         int                         seedTrials;
+        bool                        fastInsideTest{false};
         float                       pvfThresh;
 
         // Pathway functions
@@ -264,6 +270,7 @@ namespace NIBR
         // Check the region of a single rule, regardless of the type of the rule. These work for all kinds of regions, i.e. spheres, images and surfaces.
         // They don't change the pathway, so many threads can use them at the same time.
         bool                        isPointInsideRule(float*  p, int ruleNo);
+        bool                        isPointAtEdgeOfRule(float*  p, int ruleNo, float distThresh);     // True if the edge is closer than distThresh, on either side
         bool                        isStreamlineEntering(const NIBR::Streamline& streamline, int ruleNo);
         bool                        isStreamlineExiting (const NIBR::Streamline& streamline, int ruleNo);   // Also true if the streamline starts outside
 
@@ -287,14 +294,15 @@ private:
         bool                        addSurface(PathwayRule prule);
 
         void                        prepSegment(Walker* walker);
+        bool                        setOtherSide(Walker* walker, int discardRuleNo);   // Used when a discard rule is broken. Returns true if the walker can be on the other side.
         bool                        getSeedInd(Walker* walker);
 
-        bool                        isPointAtEdgeOfRule(float*  p, int ruleNo, float distThresh);
-        std::tuple<bool,float>      isSegmentEntering(const LineSegment& segment, int ruleNo);
-        std::tuple<bool,float>      isSegmentExiting (const LineSegment& segment, int ruleNo);
+        std::tuple<bool,float>      isSegmentEntering(const LineSegment& segment, int ruleNo, Surface::LastPoint* lastPoint = NULL);
+        std::tuple<bool,float>      isSegmentExiting (const LineSegment& segment, int ruleNo, Surface::LastPoint* lastPoint = NULL);
         bool                        setEntryStatus(Walker* w, int ruleNo);    // Check and set entry status. Discard if stop conditions can't be satisfied.
 
-        void                        applyHarp(Walker* walker, const Streamline* output);    // output is NULL if the walker was discarded
+        bool                        canAvoidStopRegions(const Streamline& streamline);      // True if there are stop_before_exit rules, and the streamline is not completely inside one
+        std::vector<int>            applyHarp(Walker* walker, const Streamline* output);    // output is NULL if the walker was discarded. Returns the broken rules if HARP discards it.
         const Harp*                 harp{NULL};
 
         bool                        isTracking;

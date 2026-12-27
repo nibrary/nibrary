@@ -26,6 +26,9 @@ public:
 	virtual float writeStepSize();
 	virtual int   appendInterval();
 
+	void          fetchParams(float *p);	// Sets the parameters that change with the position
+	bool          canStartAt(float *p);		// Uses the last parameters that were fetched
+
 	float                       outputStep{NAN};
 	float                       stepSize{NAN};
 
@@ -54,9 +57,7 @@ private:
 	PTF *curve;
 	PTF *initial_curve;
 
-	void 					fetchParams(float *p);
 	float 					applyExponent(float support) const {return (dataSupportExponent == 1.0f) ? support : std::pow(support,dataSupportExponent);} // std::pow is slow
-	bool 					canStartAt(float *p);
 	void 	 				estimatePosteriorMax();
 	Propagation_Decision 	rejectionSample();
 	Propagation_Decision 	sampleFromCDF();

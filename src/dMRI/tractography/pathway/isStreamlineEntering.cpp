@@ -18,7 +18,7 @@ static bool isAnySegment(const Streamline& streamline, Check check) {
 
         vec3sub(segment.dir, segment.end, segment.beg);
         segment.len = norm(segment.dir);
-        normalize(segment.dir);
+        if (segment.len > 0) normalize(segment.dir);   // Repeated points have no direction, so it stays 0
 
         if (check(segment)) return true;
     }

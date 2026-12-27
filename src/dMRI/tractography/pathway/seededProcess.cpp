@@ -150,7 +150,8 @@ void NIBR::Pathway::seededProcess(NIBR::Walker* walker) {
 
             }
 
-            return; // KEEP case
+            if (walker->action == KEEP) return;
+            continue;   // Try another seed
             
         } 
 

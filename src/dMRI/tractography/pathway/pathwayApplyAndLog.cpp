@@ -186,7 +186,7 @@ static Streamline cropStreamline(const Streamline& streamline, Walker* walker)
     return out;
 }
 
-void NIBR::Pathway::applyHarp(Walker* walker, const Streamline* output)
+std::vector<int> NIBR::Pathway::applyHarp(Walker* walker, const Streamline* output)
 {
     HarpResult result;
 
@@ -201,16 +201,27 @@ void NIBR::Pathway::applyHarp(Walker* walker, const Streamline* output)
         last.push_back({s.beg[0], s.beg[1], s.beg[2]});
         if (length > 0) last.push_back({s.beg[0] + s.dir[0]*length, s.beg[1] + s.dir[1]*length, s.beg[2] + s.dir[2]*length});
         result = harp->evaluateUnfinished(last, hasEnded);
-        if (result.brokenRules.empty()) return;
+        if (result.brokenRules.empty()) return {};
     } else {
-        return;
+        return {};
     }
 
-    if (harp->isKept(result)) return;
+    if (harp->isKept(result)) return {};
 
     walker->action           = DISCARD;
     walker->discardingReason = result.isPlausible() ? DISCARDED_BY_HARP_UNKEEP : DiscardingReason(DISCARDED_BY_HARP_L1 + result.level - 1);
-    if (isLogging.load()) for (int no : result.brokenRules) pathwayLog.log_discard_HARP_RULE[no].fetch_add(1);
+    return result.brokenRules;
+}
+
+bool NIBR::Pathway::canAvoidStopRegions(const Streamline& streamline)
+{
+    bool out = false;
+    for (int n = 0; n < ruleCnt; n++) {
+        if (prules[n].type != stop_before_exit) continue;
+        if (!isStreamlineExiting(streamline, n)) return false;
+        out = true;
+    }
+    return out;
 }
 
 // Returns false and empty streamline if discarded, true and the output streamline if kept
@@ -227,23 +238,35 @@ std::tuple<bool,NIBR::Streamline> NIBR::Pathway::apply(NIBR::Streamline& streaml
 
     disp(MSG_DEBUG,"Created walker");
 
-    if (hasSeed()) {
-        seededProcess(walker);
-        // for (auto& p : streamline) {
-        //     disp(MSG_DEBUG, "%.2f,%.2f,%.2f", p[0],p[1],p[2]);
-        // }
-        if (harp && (walker->action == DISCARD)) applyHarp(walker, NULL);  // Before the seed is erased, because the last segment points to the streamline
+    Streamline       out;
+    std::vector<int> brokenRules;
+
+    // Returns true if the output is implausible. It depends on the seed, so another one can help.
+    auto process = [&]() {
+        if (hasSeed()) seededProcess(walker); else seedlessProcess(walker);
+
+        const bool isWalked = (walker->action != DISCARD);
+        if (harp && hasSeed() && !isWalked) brokenRules = applyHarp(walker, NULL);  // Before the seed is erased, because the last segment points to the streamline
         if (walker->seedInserted) {
             streamline.erase(streamline.begin() + walker->seedInd);
+            walker->seedInserted = false;
         }
-    } else {
-        seedlessProcess(walker);
-    }
+        if (!isWalked) return false;
 
-    Streamline out;
-    if (walker->action != DISCARD) {
         out = cropStreamline(streamline, walker);
-        if (harp) applyHarp(walker, &out);
+        if (harp) brokenRules = applyHarp(walker, &out);
+        return (walker->action == DISCARD) && (walker->discardingReason != DISCARDED_BY_HARP_UNKEEP);
+    };
+
+    auto processSeeds = [&]() {while (process() && hasSeed() && (walker->seedCount < seedTrials)) {}};
+
+    // Seeds in regions that streamlines can't exit, e.g. GM with TRACK_INTRACORTICAL, leave only the part in that region.
+    // With HARP, they are used only if there are no other seeds.
+    walker->avoidStopRegions = harp && hasSeed() && canAvoidStopRegions(streamline);
+    processSeeds();
+    if (walker->avoidStopRegions && (walker->discardingReason == SEED_NOT_FOUND)) {
+        walker->avoidStopRegions = false;
+        processSeeds();
     }
 
     // disp(MSG_DEBUG,"streamline size after (possibly with added seed): %d", streamline.size());
@@ -260,6 +283,8 @@ std::tuple<bool,NIBR::Streamline> NIBR::Pathway::apply(NIBR::Streamline& streaml
         pathwayLog.numberOfStreamlinesProcessed.fetch_add(1);
 
         if (walker->action == DISCARD) {
+
+            for (int no : brokenRules) pathwayLog.log_discard_HARP_RULE[no].fetch_add(1);
 
             switch (walker->discardingReason) {
                 case DISCARDINGREASON_NOTSET:

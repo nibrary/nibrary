@@ -206,7 +206,7 @@ void NIBR::Pathway::seedlessProcess(NIBR::Walker* w) {
                 vec3sub(w->segment.dir,w->segment.end,w->segment.beg);
                 w->segment.len   = norm(w->segment.dir);
                 w->segStopLength = w->segment.len;
-                normalize(w->segment.dir);
+                if (w->segment.len > 0) normalize(w->segment.dir);   // Repeated points have no direction, so it stays 0
 
                 isSegmentReady = true;
             }

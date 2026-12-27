@@ -5,6 +5,8 @@
 bool NIBR::Pathway::getSeedInd(NIBR::Walker* walker) 
 {
 
+    walker->seedCount++;
+
     // If a previous seed search failed, then immediately return false
     if (!walker->seedRange.empty() && isnan(walker->seedRange.front())) {
         return false;
@@ -20,77 +22,33 @@ bool NIBR::Pathway::getSeedInd(NIBR::Walker* walker)
 
             disp(MSG_DEBUG, "Seed ind search on open surface");
 
-            float  begInd[3],endInd[3];
-            double intersLength, fullSegLength = 0.0;
+            Surface* sheet = surf[seedRuleNo];
 
-            walker->segment.beg = &begInd[0];
-            walker->segment.end = &endInd[0];
-
+            // Seeds are in the middle of each passage through the sheet, or on the points of the streamline that are in it
             for (int ascInd=0; ascInd<(walker->streamline->size()-1.5); ascInd++) {
 
-                auto resetSegment = [&]() {
-                    begInd[0] = walker->streamline->at(ascInd)[0];
-                    begInd[1] = walker->streamline->at(ascInd)[1];
-                    begInd[2] = walker->streamline->at(ascInd)[2];
+                walker->segment.beg = walker->streamline->at(ascInd).data();
+                walker->segment.end = walker->streamline->at(ascInd+1).data();
+                prepSegment(walker);
 
-                    endInd[0] = walker->streamline->at(ascInd+1)[0];
-                    endInd[1] = walker->streamline->at(ascInd+1)[1];
-                    endInd[2] = walker->streamline->at(ascInd+1)[2];
+                const auto   ends        = sheet->intersectSegment(&walker->segment);
+                const bool   isBegInside = std::get<0>(ends);
+                const double transition  = std::get<5>(ends);
+                double entry = isBegInside ? NAN : transition;
 
-                    prepSegment(walker);
-
-                    intersLength  = 0.0;
-                    fullSegLength = walker->segment.len;
-                };
-
-                auto appendPointAndCropSegment = [&](double dist) {
-                    intersLength += dist;
-                    if (intersLength > fullSegLength) intersLength = fullSegLength;
-
-                    walker->seedRange.push_back(double(ascInd) + intersLength/fullSegLength);
-                    disp(MSG_DEBUG, "Added seed at ascInd: %d, inters: %.12f, range: %.12f", ascInd, intersLength/fullSegLength, walker->seedRange.back());
-                    
-                    // Move segment.beg a little bit forward to prevent another intersection at the same point
-                    intersLength += EPS3;
-                    dist         += EPS3;
-
-                    // Move the beginning point and adjust segment length too
-                    begInd[0] += walker->segment.dir[0]*dist;
-                    begInd[1] += walker->segment.dir[1]*dist;
-                    begInd[2] += walker->segment.dir[2]*dist;
-                    walker->segment.len -= dist;                    
-                    disp(MSG_DEBUG, "ascInd: %d, inters: %.6f", ascInd, intersLength);
-                };
-
-                // There can be multiple intersections within one segment                
-                resetSegment();
-
-                // First check whether beginning of the segment is inside or outside
-                if(surf[seedRuleNo]->isPointInside(walker->segment.beg)) appendPointAndCropSegment(0.0);
-
-                // Walk through the segment
-                while (walker->segment.len > 0.0f) {
-                    auto [isBegInside,isEndInside,distance,intersectingFaceInd,towardsOutside,boundaryTransitionDist] = surf[seedRuleNo]->intersectSegment(&walker->segment);
-                    
-                    // There is intersection 
-                    if (!isnan(distance)) {
-                        appendPointAndCropSegment(distance);
-                        continue;
-                    }
-
-                    // or transition through the boundary area
-                    if (!isnan(boundaryTransitionDist)) {
-                        appendPointAndCropSegment(boundaryTransitionDist);
-                        continue;
-                    }
-
-                    // otherwise break
-                    break;
-                    
+                if (isBegInside) {
+                    if (ascInd == 0) walker->seedRange.push_back(0);
+                    if (!isnan(transition)) entry = sheet->findSheetTransition(&walker->segment, true, transition + EPS6);
                 }
 
-                // Check the end point
-                if((walker->segment.len > 0.0f) && (surf[seedRuleNo]->isPointInside(walker->segment.end))) appendPointAndCropSegment(walker->segment.len);
+                while (!isnan(entry)) {
+                    const double exit = sheet->findSheetTransition(&walker->segment, false, entry + EPS6);
+                    if (isnan(exit) || (exit > walker->segment.len)) break;
+                    walker->seedRange.push_back(double(ascInd) + 0.5*(entry+exit)/walker->segment.len);
+                    entry = sheet->findSheetTransition(&walker->segment, true, exit + EPS6);
+                }
+
+                if (std::get<1>(ends)) walker->seedRange.push_back(ascInd+1);
 
             }
 
@@ -241,6 +199,13 @@ bool NIBR::Pathway::getSeedInd(NIBR::Walker* walker)
     // But we have to make sure that the random seed point is also in the seed region, because all points in the range are not necessarily within the seed.
     // If after maxTrial trials, no suitable seed is found, then assign either the first or the last point that are in the seed
     // i.e. this strategy always returns a valid seed, but depending on how large is maxTrial, there is a bias. 1000 seems to be a good comprimise
+    auto isSeed = [&] {
+        if (!isPointInsideRule(p,seedRuleNo)) return false;
+        for (int n = 0; walker->avoidStopRegions && (n < ruleCnt); n++)
+            if ((prules[n].type == stop_before_exit) && isPointInsideRule(p,n)) return false;
+        return true;
+    };
+
     RandomDoer r;
     if (is2Dsurf) r.init_uniform_int(int(walker->seedRange.size()-1));
 
@@ -269,14 +234,14 @@ bool NIBR::Pathway::getSeedInd(NIBR::Walker* walker)
 
         calcSeedPoint();
         // disp(MSG_DEBUG, "seedPos (2): %.4f - %d", seedPos, int(isPointInsideRule(p,seedRuleNo)));
-        seedFound = isPointInsideRule(p,seedRuleNo);
+        seedFound = isSeed();
         trial++;
     }
 
     if (trial==maxTrial) {
         seedPos = (r.uniform_m05_p05()>0) ? walker->seedRange.front() : walker->seedRange.back();
         calcSeedPoint();
-        seedFound = isPointInsideRule(p,seedRuleNo);
+        seedFound = isSeed();
         // disp(MSG_DEBUG, "seedPos (3): %.4f - %d", seedPos, int(isPointInsideRule(p,seedRuleNo)));
     }
 

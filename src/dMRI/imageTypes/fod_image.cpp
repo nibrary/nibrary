@@ -201,6 +201,7 @@ bool NIBR::FOD_Image::read() {
     data            = ddata;
     imgDims[3]      = nnt;
     valCnt          = nnt;
+    numel           = nnt*voxCnt;
     
     for (int i=0; i<7; i++) 
         s2i[i] = 1;

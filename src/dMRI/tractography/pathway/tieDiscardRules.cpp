@@ -18,8 +18,8 @@ NIBR::Walker *NIBR::Pathway::tieDiscardRules(float* p, NIBR::Walker *w)
 				   	  ((w->side == side_B) && (prules[n].side == side_B))))
 				{
 
-                    if (isPointInsideRule(p,n) || isPointAtEdgeOfRule(p,n,EPS4)) {
-                    // if (isPointInsideRule(p,n)) {
+                    if (isPointInsideRule(p,n)) {
+                        if (setOtherSide(w,n)) continue;
                         disp(MSG_DEBUG,"End point is inside the discard region");
                         w->action = DISCARD;
                         w->discardingReason = ENDED_INSIDE_DISCARD_ROI;

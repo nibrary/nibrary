@@ -80,11 +80,12 @@ namespace NIBR
 
     // We assume:
     // - the normals are pointing outwards,
-    // - the edges do not belong to the surface, i.e. dist != 0.0f,
-    // - surfaces have a border containing points, p ∈ (0.0 SURFTHICKNESS],
-    // - points within the border are inside the surface.
-    // i.e. all points within the surface have distance > 0.0f
-    #define SURFTHICKNESS    0.000001
+    // - closed surfaces are volumes. The winding number shows which points are inside. They have no thickness,
+    // - open surfaces, and the ones that are interpreted as 2D, are sheets. Points that are on the inner side of the mesh, and
+    //   not farther than SURFTHICKNESS (in mm), are inside. The outer side has no border.
+    // The thickness is twice the distance that the stop before/after rules move (EPS3). So ends that are moved into a sheet are in it, despite
+    // the precision of float, which is around 0.00001 mm for coordinates that are 100 mm away from the origin.
+    #define SURFTHICKNESS    0.002
 
     #define OUTSIDE          0
     #define INSIDE           1
@@ -210,10 +211,37 @@ namespace NIBR
         bool  isPointInside_basedOnWindingNumber(float* p); // This function might return true, also for open surfaces, if the winding_number > 0.5
         
         // Checks if a segment intersects the surface or not. 
-        // <isSegBegInside,isSegEndInside,distFromSegBegToMesh,intersectingFaceIndex,intersectionIsInsideToOutside,boundaryTransitionDist>
+        // <isSegBegInside,isSegEndInside,distFromSegBegToMesh,intersectingFaceIndex,intersectionIsInsideToOutside,sheetTransitionDist>
         // distFromBegToMesh      ≠ NAN if the segment is intersecting the mesh. Then intersectingFaceIndex and intersectionIsInsideToOutside are valid.
-        // boundaryTransitionDist ≠ NAN if the segment is transitioning through the boundary without intersection.
-        std::tuple<bool,bool,double,int,bool,double> intersectSegment(const LineSegment* seg);
+        // sheetTransitionDist    ≠ NAN if the surface has a sheet, and the segment enters the surface when it begins outside, or exits when it begins inside.
+        // Finding if a point is inside is slow. Consecutive segments share a point, so its result can be kept here for the next segment.
+        struct LastPoint {
+            float p[3]{NAN,NAN,NAN};
+            bool  isInside{false};
+        };
+
+        // By default, the winding number is computed to find if a point is inside. The fast test computes it only once for each voxel on the boundary, at a reference
+        // point. It then counts the faces between the point and the reference, and uses the winding number of the point only when a crossing is not clear.
+        // This has no effect on surfaces that are interpreted as 2D, or that have open parts.
+        void useFastInsideTest(bool use);
+
+        // True if distance to the surface is less than dist. With the fast test, only the faces in the voxels around the point are checked, so dist should be small.
+        bool isCloserThan(float* p, float dist);
+
+        std::tuple<bool,bool,double,int,bool,double> intersectSegment(const LineSegment* seg, LastPoint* lastPoint = NULL);
+
+        // True if the surface is a sheet, or has parts that are, see SURFTHICKNESS
+        bool hasSheet() {return interpretAs2D || (getOpenPart().nv > 0);}
+
+        // Distance from the beginning of the segment to the first point after start, which is inside (or outside) of a surface with a sheet. NAN if there is none.
+        double findSheetTransition(const LineSegment* seg, bool toInside, double start = 0);
+
+        // True if the side can be checked after a crossing, i.e. closed surfaces that are not 2D, and that are not completely inside out
+        bool canCheckSide() {return hasInside && !hasSheet();}
+
+        // Distance to the crossing after which the segment is really on the given side, or NAN. Other crossings are skipped. These exist where parts of
+        // the surface overlap or are inside out. isEndInside and dist are the outputs of intersectSegment. Only for surfaces with canCheckSide.
+        double findSideChange(const LineSegment* seg, bool toInside, bool isEndInside, double dist);
 
         // TODO: The following should be moved to surface_operators and they should generate new surfaces.
         // Because they modify vertices and/or faces of the surface
@@ -308,6 +336,14 @@ namespace NIBR
         void copyFrom(const Surface& obj);
         void clearIglVariables();
         void prepDistImage();
+        bool fastInsideTest{false};
+        bool hasInside{true};                           // False if the surface is completely inside out, e.g. with flipNormals. Set by enablePointCheck.
+        std::vector<int> refDepth;                      // Winding numbers at the centers of the voxels on the boundary. Empty when the fast test can't be used.
+        void prepRefDepth();
+        int  getWindingNumber(const float* p);
+        int  countDepth(const float* p, const int64_t* voxel);
+        double signedDistToMesh(const double* p, int& faceInd, float* closestPoint);     // Positive on the inner side
+        bool   isNextToBoundary(const float* ijk);      // True if a sheet can reach ijk from another voxel
 
         bool readVTKMeshHeader();
         bool readGIIMeshHeader();

@@ -3,6 +3,7 @@
 #include "math/core.h"
 #include "math/triangle.h"
 #include <cstring>
+#include <thread>
 #include <unordered_set>
 
 #if defined(__GNUC__) && !defined(__clang__)
@@ -93,8 +94,10 @@ void NIBR::Surface::init() {
     maskAndBoundary.clear();
     distImage.clear();
     distImage.shrink_to_fit();
+    refDepth.clear();
     maskAndBoundary.setInterpolationMethod(NEAREST);
     enabledPointCheck   = false;
+    hasInside           = true;
     pointCheckGridRes   = 0;
 
     edgesCategorized    = false;
@@ -243,6 +246,7 @@ void NIBR::Surface::copyFrom(const Surface& obj)
     openOrClosed         = obj.openOrClosed;
     manifoldOrNot        = obj.manifoldOrNot;
     interpretAs2D        = obj.interpretAs2D;
+    fastInsideTest       = obj.fastInsideTest;
     area                 = obj.area;
     volume               = obj.volume;
     filePath 		     = obj.filePath;
@@ -379,8 +383,10 @@ void NIBR::Surface::copyFrom(const Surface& obj)
     grid                = obj.grid;
     maskAndBoundary     = obj.maskAndBoundary;
     distImage           = obj.distImage;
+    refDepth            = obj.refDepth;
     maskAndBoundary.setInterpolationMethod(NEAREST);
     enabledPointCheck   = obj.enabledPointCheck;
+    hasInside           = obj.hasInside;
     pointCheckGridRes   = obj.pointCheckGridRes;
 
     edgesCategorized        = obj.edgesCategorized;
@@ -545,8 +551,11 @@ void Surface::reset() {
     maskAndBoundary.clear();
     distImage.clear();
     distImage.shrink_to_fit();
+    refDepth.clear();
     maskAndBoundary.setInterpolationMethod(NEAREST);
     enabledPointCheck = false;
+    hasInside         = true;
+    fastInsideTest    = false;
     pointCheckGridRes = 0;
 
     edgesCategorized    = false;
@@ -758,9 +767,9 @@ void NIBR::Surface::prepIglAABBTree() {
     
     toEigen();
 
+    std::thread prepTree([&]() {AABB_tree.init(V,F);});
     igl::fast_winding_number(V,F,2,fwn_bvh); // 2 is the accuracy_scale
-
-    AABB_tree.init(V,F);
+    prepTree.join();
     isClosed(); // needed for distance functions
 
     // disp(MSG_DEBUG,"Done prepIglAABBTree()");
@@ -1065,17 +1074,14 @@ void Surface::categorizeEdges() {
         return;
     }
 
-    // Temporary map to store edge-to-face connectivity
-    std::unordered_map<std::pair<int, int>, std::vector<int>, edge_pair_hash> edgeToFaceMap;
+    // Temporary map to store the number of faces of each edge
+    std::unordered_map<std::pair<int, int>, int, edge_pair_hash> faceCounts;
 
     // Clear existing data in sets
     boundaryEdges.clear();
     overconnectedEdges.clear();
     // manifoldEdges.clear();
 
-    // disp(MSG_DEBUG,"Computing edgeToFaceMap");
-
-    // Populate edgeToFaceMap with edges and their associated faces
     for (int n = 0; n < nf; ++n) {
         int* face = faces[n];
         std::pair<int, int> edges[3] = {
@@ -1085,25 +1091,23 @@ void Surface::categorizeEdges() {
         };
 
         for (const auto& edge : edges) {
-            edgeToFaceMap[edge].push_back(n);
+            faceCounts[edge]++;
         }
     }
 
-    ne = edgeToFaceMap.size(); // Number of unique edges is used for computing the Euler number later elsewhere
+    ne = faceCounts.size(); // Number of unique edges is used for computing the Euler number later elsewhere
 
     // disp(MSG_DEBUG,"nv = %d nf = %d ne = %d", nv, nf, ne);
 
     // Categorize edges based on their connectivity
-    for (const auto& pair : edgeToFaceMap) {
-        const auto& edge            = pair.first;
-        const auto& connectedFaces  = pair.second;
+    for (const auto& [edge, faceCount] : faceCounts) {
 
-        if (connectedFaces.size() == 1) {
+        if (faceCount == 1) {
             boundaryEdges.push_back(edge); // Edge is a boundary edge
-        } else if (connectedFaces.size() > 2) {
+        } else if (faceCount > 2) {
             overconnectedEdges.push_back(edge); // Edge is an overconnected edge
         } 
-        // else if (connectedFaces.size() == 2) {
+        // else if (faceCount == 2) {
         //     manifoldEdges.push_back(edge); // Edge is a manifold edge
         // }
     }
@@ -1142,7 +1146,7 @@ void Surface::categorizeVertices() {
     // Use sets for quick lookup
     std::unordered_set<int> boundaryVertexSet;
     std::unordered_set<int> overconnectedVertexSet;
-    std::unordered_set<int> surfaceVertexSet;
+    std::vector<bool> isInFace(nv, false);
 
     // Process boundary and overconnected edges to categorize vertices
     for (const auto& edge : boundaryEdges) {
@@ -1155,15 +1159,15 @@ void Surface::categorizeVertices() {
     }
     
     for (int i = 0; i < nf; ++i) {
-        surfaceVertexSet.insert(faces[i][0]);
-        surfaceVertexSet.insert(faces[i][1]);
-        surfaceVertexSet.insert(faces[i][2]);
+        isInFace[faces[i][0]] = true;
+        isInFace[faces[i][1]] = true;
+        isInFace[faces[i][2]] = true;
     }
 
     // Assuming nv is the number of vertices and vertices is accessible
     for (int i = 0; i < nv; ++i) {
 
-        if (surfaceVertexSet.find(i) == surfaceVertexSet.end() ) {
+        if (!isInFace[i]) {
             singularVertices.push_back(i);
         } else if (boundaryVertexSet.find(i) != boundaryVertexSet.end()) {
             boundaryVertices.push_back(i);

@@ -58,7 +58,7 @@ bool NIBR::Pathway::isPointAtEdgeOfRule(float* p, int ruleNo, float distThresh) 
             if (surf[ruleNo]->interpretAs2D) {
                 return false;
             } else {
-                if (surf[ruleNo]->squaredDistToPoint(p) < (distThresh*distThresh))
+                if (surf[ruleNo]->isCloserThan(p,distThresh))
                     return true;
             }
 

@@ -45,6 +45,11 @@ namespace NIBR
         bool                            isFodAsym()   {return  isAsym;}
         bool                            isFodSym()    {return !isAsym;}
 
+        // Volume of each direction when discretized. See vertexCoord2volInd for how to use it.
+        const int*                      getDirectionTable()     {return discVolSphInds;}
+        int                             getDirectionTableDim()  {return discVolSphDim;}
+        const SH*                       getSH()                 {return sh;}                // NULL when discretized
+
         std::vector<Point3D>            getCoordinates() { return isspheresliced ? sphereCoords : discVolSphCoords;}
 
 

@@ -26,21 +26,11 @@ void TrackingThread::reset()
 
 void TrackingThread::init()
 {
-	method = NULL;
-
-	switch (TRACKER::algorithm) {
-	case PTT:
-		method	= new TrackWith_PTT();
-		break;
-	case LOCAL_PROBABILISTIC:
-		// method	= new TrackWith_Local_Probabilistic(this);
-		break;
-	default :
-		break;
-	}
-
-	method->setThread(this);
-	walker = NULL;
+	method    = NULL;
+	walker    = NULL;
+	trialNo   = 0;
+	appended  = false;
+	harpLabel = HARP_NOT_CHECKED;
 
 	seed_coordinates = new float[3];
 
@@ -76,15 +66,12 @@ bool hitTimeLimit(Walker* walker)
 }
 
 
-bool TrackingThread::track(TractogramWriter* writer)
+bool TrackingThread::begin()
 {
 
-	// track starts with reseting the object, i.e., everything is cleared.
+	// Everything is cleared
 	disp(MSG_DETAIL, "Starting tracker: %d", id);
 	reset();
-
-	int trialNo = 0;
-	HarpLabel harpLabel = HARP_NOT_CHECKED;
 
 	walker = TRACKER::pw.createWalker(&streamline,trialNo); // walker = NULL after reset(), so this is OK.
 
@@ -109,7 +96,152 @@ bool TrackingThread::track(TractogramWriter* writer)
 			return false;
 	}
 
-	while ((walker->action != KEEP) && (trialNo<TRACKER::seed.trials) && (!TRACKER::countIsReached) && (!TRACKER::runtimeLimitReached) && (!TRACKER::idletimeLimitReached)) {
+	return true;
+
+}
+
+bool TrackingThread::canTry() const
+{
+	return (walker->action != KEEP) && (trialNo<TRACKER::seed.trials) && (!TRACKER::countIsReached) && (!TRACKER::runtimeLimitReached) && (!TRACKER::idletimeLimitReached);
+}
+
+void TrackingThread::startStreamline(bool isInitialized)
+{
+
+	appended = false;
+
+	// Algorithm could not initialize at the this point
+	if (!isInitialized) {
+
+		disp(MSG_DEBUG, "Tracker failed to initialize, trial: %d", trialNo);
+
+		walker->action 		  = FAIL;
+		walker->failingReason = FAILED_BY_THE_ALGORITHM_AT_INITIALIZATION;
+		return;
+
+	}
+
+	// Algorithm initialized correctly, now check the pathway rules
+	disp(MSG_DEBUG, "Tracker is initialized, trial: %d", trialNo);
+
+	walker->seedInd = 0;
+	walker->begInd  = 0;
+	walker->endInd  = 0;
+	// TRACKER::pw.printWalker(walker);
+
+	if (TRACKER::pw.directionality==ONE_SIDED) {
+
+		walker->terminationReasonSideA = SEED_POINT;
+
+		if (TRACKER::pw.checkSeed(walker,side_B)!=DISCARD) {
+			// This will set to discard if seed point is inside a discard_if_inside region
+			TRACKER::pw.checkEndsInside(walker->streamline->at(walker->seedInd).data(),walker);
+		} else {
+			disp(MSG_DEBUG, "checkSeed failed, discarding trial: %d", trialNo);
+		}
+
+	} else {
+		
+		// Checks the initialization and sets the seedInd of the walker in step
+		// step can return CONTINUE or DISCARD
+		if (TRACKER::pw.checkSeed(walker) != DISCARD) {
+			disp(MSG_DEBUG, "checkSeed success, seed point is appended, trial: %d", trialNo);
+		} else {
+			disp(MSG_DEBUG, "checkSeed failed, discarding trial: %d", trialNo);
+		}
+
+	}
+
+}
+
+void TrackingThread::checkNewPoint()
+{
+	TRACKER::pw.checkWalker(walker);
+	walker->endInd = streamline.size()-1;
+	appended = true;
+}
+
+bool TrackingThread::finishFirstSide()
+{
+
+	if (TRACKER::pw.directionality==ONE_SIDED) {
+
+		TRACKER::pw.tieEnd(walker); // walker->action is either DISCARD or KEEP
+
+		if (TRACKER::pw.skipSeedROI) {
+			// Changes the beginning position of the streamline.
+			// Sets walker->action to DISCARD if streamline is TOO_SHORT
+			TRACKER::pw.skipSeed(walker,false); 
+		}
+
+		return false;
+
+	}
+
+	TRACKER::pw.tieFirstEnd(walker); // walker->action is either DISCARD or STOP
+
+	return (walker->action != DISCARD) && (walker->action != FAIL);
+
+}
+
+void TrackingThread::startOtherSide()
+{
+	disp(MSG_DEBUG, "Starting tracking of the second end");
+
+	// seedInd is now at the end
+	walker->seedInd = walker->streamline->size()-1;
+	TRACKER::pw.flipSide(walker);
+}
+
+void TrackingThread::finishOtherSide()
+{
+	TRACKER::pw.tieSecondEnd(walker); // walker->action is either DISCARD or KEEP
+
+	// TWO_SIDED tracking is now finished.
+	// If walker->action is DISCARD, we will check the rules also with the switch sides.
+	// if (walker->action == DISCARD) {
+
+	// 	// We will not check if discardingReason is TOO_SHORT, TOO_LONG or REACHED_TIME_LIMIT
+	// 	switch (walker->discardingReason) {
+	// 		case TOO_SHORT:
+	// 		case TOO_LONG:
+	// 		case REACHED_TIME_LIMIT: break;
+	// 		default: {
+	// 			TRACKER::pw.softReset(walker);
+	// 			if (TRACKER::pw.checkSeed(walker)!=DISCARD) {
+	// 				TRACKER::pw.walkSecondEnd(walker);
+	// 				TRACKER::pw.tieFirstEnd(walker);
+	// 				if (walker->action!=DISCARD) {
+	// 					TRACKER::pw.flipSide(walker);
+	// 					TRACKER::pw.walkFirstEnd(walker);
+	// 					TRACKER::pw.tieSecondEnd(walker);
+	// 				}
+	// 			}
+	// 			break;
+	// 		}
+	// 	}
+	// }
+}
+
+bool TrackingThread::track(TractogramWriter* writer)
+{
+
+	if (!begin()) return false;
+
+	switch (TRACKER::algorithm) {
+	case PTT:
+		method	= new TrackWith_PTT();
+		break;
+	case LOCAL_PROBABILISTIC:
+		// method	= new TrackWith_Local_Probabilistic(this);
+		break;
+	default :
+		break;
+	}
+
+	method->setThread(this);
+
+	while (canTry()) {
 
 		method->reset();
 		method->setSeed();
@@ -122,91 +254,46 @@ bool TrackingThread::track(TractogramWriter* writer)
 			disp(MSG_DEBUG, "Initializing tracker, trial: %d", trialNo);
 			algDecision = method->initialize();
         }
-		
-		// Algorithm could not initialize at the this point
-		if (algDecision != PROP_CONTINUE) {
 
-			disp(MSG_DEBUG, "Tracker failed to initialize, trial: %d", trialNo);
+		auto appendAndCheckPw = [&]()->void {
+			if (!appended) {
+				method->append();
+				checkNewPoint();
+			}
+		};
 
-			walker->action 		  = FAIL;
-			walker->failingReason = FAILED_BY_THE_ALGORITHM_AT_INITIALIZATION;
+		auto algProp = [&]()->void {
 
-		// Algorithm initialized correctly, now check the pathway rules and iterate
-		} else {
+			// First propagate the algorithm and then move the point
+			// Note: algDecision is for the next propagation!
+			// i.e. if initialization is successful, that means the method can propagate to the next point.
+			// Therefore, we immediately move to the next point. THEN check whether the algorithm can move to the next point.
+			// So, if algDecision below is PROP_FAIL, that means we can propagate but this is the last one.
+			// If algDecision is PROP_STOP, that means we can propagate but we need to stop there.
+			// We are doing it this way because after the algDecision, we still need to check the pw rules.
+			algDecision = method->propagate();
+			propCounter++;
+			appended = false;
 
-			disp(MSG_DEBUG, "Tracker is initialized, trial: %d", trialNo);
-
-			walker->seedInd = 0;
-			walker->begInd  = 0;
-			walker->endInd  = 0;
-			method->append(); // Append the seed point in the algorithm
 			// TRACKER::pw.printWalker(walker);
 
-			if (TRACKER::pw.directionality==ONE_SIDED) {
-
-				walker->terminationReasonSideA = SEED_POINT;
-
-				if (TRACKER::pw.checkSeed(walker,side_B)!=DISCARD) {
-					// This will set to discard if seed point is inside a discard_if_inside region
-					TRACKER::pw.checkEndsInside(walker->streamline->at(walker->seedInd).data(),walker);
-				} else {
-					disp(MSG_DEBUG, "checkSeed failed, discarding trial: %d", trialNo);
-				}
-
-			} else {
-				
-				// Checks the initialization and sets the seedInd of the walker in step
-				// step can return CONTINUE or DISCARD
-				if (TRACKER::pw.checkSeed(walker) != DISCARD) {
-					disp(MSG_DEBUG, "checkSeed success, seed point is appended, trial: %d", trialNo);
-				} else {
-					disp(MSG_DEBUG, "checkSeed failed, discarding trial: %d", trialNo);
-				}
-
+			if ((propCounter % method->appendInterval()) == 0) {
+				appendAndCheckPw();
 			}
 
-			bool appended = false;
+			// PROP_FAIL case
+			if (algDecision == PROP_FAIL) {
+				walker->action 		  = FAIL;
+				walker->failingReason = FAILED_BY_THE_ALGORITHM;
+			}
 
-			auto appendAndCheckPw = [&]()->void {
-				if (!appended) {
-					method->append();
-					TRACKER::pw.checkWalker(walker);
-					walker->endInd = streamline.size()-1;
-					appended = true;
-				}
-			};
+		};
 
-			auto algProp = [&]()->void {
+		// Checking the time at each step is slow
+		auto isTimeUp = [&]()->bool {return ((propCounter % method->appendInterval()) == 0) && hitTimeLimit(walker);};
 
-				// First propagate the algorithm and then move the point
-				// Note: algDecision is for the next propagation!
-				// i.e. if initialization is successful, that means the method can propagate to the next point.
-				// Therefore, we immediately move to the next point. THEN check whether the algorithm can move to the next point.
-				// So, if algDecision below is PROP_FAIL, that means we can propagate but this is the last one.
-				// If algDecision is PROP_STOP, that means we can propagate but we need to stop there.
-				// We are doing it this way because after the algDecision, we still need to check the pw rules.
-				algDecision = method->propagate();
-				propCounter++;
-				appended = false;
+		auto trackSide = [&]()->void {
 
-				// TRACKER::pw.printWalker(walker);
-
-				if ((propCounter % method->appendInterval()) == 0) {
-					appendAndCheckPw();
-				}
-
-				// PROP_FAIL case
-				if (algDecision == PROP_FAIL) {
-					walker->action 		  = FAIL;
-					walker->failingReason = FAILED_BY_THE_ALGORITHM;
-				}
-
-			};
-
-			// Checking the time at each step is slow
-			auto isTimeUp = [&]()->bool {return ((propCounter % method->appendInterval()) == 0) && hitTimeLimit(walker);};
-
-			// Track first side
 			while ( (walker->action == CONTINUE) && (algDecision == PROP_CONTINUE) && !isTimeUp() ) {
 				algProp();
 				// disp(MSG_DEBUG, "propCounter: %d",propCounter);
@@ -216,224 +303,195 @@ bool TrackingThread::track(TractogramWriter* writer)
 				appendAndCheckPw();
 			}
 
-			if (TRACKER::pw.directionality==ONE_SIDED) {
+		};
 
-				// ONE_SIDED tracking
-				TRACKER::pw.tieEnd(walker); // walker->action is either DISCARD or KEEP
+		if (algDecision == PROP_CONTINUE) method->append(); // Append the seed point in the algorithm
+		startStreamline(algDecision == PROP_CONTINUE);
 
-				if (TRACKER::pw.skipSeedROI) {
-					// Changes the beginning position of the streamline.
-					// Sets walker->action to DISCARD if streamline is TOO_SHORT
-					TRACKER::pw.skipSeed(walker,false); 
+		if (walker->action != FAIL) {
+
+			trackSide();
+
+			if (finishFirstSide()) {
+
+				// Flip and get the algorithm decision for whether a propagation can be made towards the other end or not
+				algDecision = method->flip();
+
+				// Flipping was not possible, e.g. because posteriorMax was exceeded during flip when using ptt algorithm
+				if (algDecision==PROP_FAIL) {
+
+					walker->action 		  = FAIL;
+					walker->failingReason = FAILED_BY_THE_ALGORITHM;
+					disp(MSG_DEBUG, "Flipping was not possible");
+
+				} else {
+					startOtherSide();
+					propCounter = 0;
+					trackSide();
+					finishOtherSide();
 				}
-
-			} else {		
-
-				// TWO_SIDED tracking
-
-				TRACKER::pw.tieFirstEnd(walker); // walker->action is either DISCARD or STOP
-
-				if ((walker->action != DISCARD) && (walker->action != FAIL)) {
-
-					disp(MSG_DEBUG, "Starting tracking of the second end");
-
-					// Flip and get the algorithm decision for whether a propagation can be made towards the other end or not
-					algDecision = method->flip();
-
-					// Flipping was not possible, e.g. because posteriorMax was exceeded during flip when using ptt algorithm
-					if (algDecision==PROP_FAIL) {
-
-						walker->action 		  = FAIL;
-						walker->failingReason = FAILED_BY_THE_ALGORITHM;
-						disp(MSG_DEBUG, "Flipping was not possible");
-
-					} else {
-
-						// seedInd is now at the end
-						walker->seedInd = walker->streamline->size()-1;
-						TRACKER::pw.flipSide(walker);
-
-						// Reset propCounter
-						propCounter = 0;
-
-						// Track other side
-						while ( (walker->action == CONTINUE) && (algDecision == PROP_CONTINUE) && !isTimeUp() ) {
-							algProp();
-							// disp(MSG_DEBUG, "propCounter: %d",propCounter);
-						}
-						
-						if ( (walker->action != DISCARD) && (walker->action != FAIL) ) {
-							appendAndCheckPw();
-						}
-
-						TRACKER::pw.tieSecondEnd(walker); // walker->action is either DISCARD or KEEP
-
-						// TWO_SIDED tracking is now finished.
-						// If walker->action is DISCARD, we will check the rules also with the switch sides.
-						// if (walker->action == DISCARD) {
-
-						// 	// We will not check if discardingReason is TOO_SHORT, TOO_LONG or REACHED_TIME_LIMIT
-						// 	switch (walker->discardingReason) {
-						// 		case TOO_SHORT:
-						// 		case TOO_LONG:
-						// 		case REACHED_TIME_LIMIT: break;
-						// 		default: {
-						// 			TRACKER::pw.softReset(walker);
-						// 			if (TRACKER::pw.checkSeed(walker)!=DISCARD) {
-						// 				TRACKER::pw.walkSecondEnd(walker);
-						// 				TRACKER::pw.tieFirstEnd(walker);
-						// 				if (walker->action!=DISCARD) {
-						// 					TRACKER::pw.flipSide(walker);
-						// 					TRACKER::pw.walkFirstEnd(walker);
-						// 					TRACKER::pw.tieSecondEnd(walker);
-						// 				}
-						// 			}
-						// 			break;
-						// 		}
-						// 	}
-						// }
-
-					}
-				}
-
-				
 
 			}
 
 		}
 
-		if ( (walker->action != DISCARD) && (walker->action != FAIL)) walker->action = KEEP;
+		finishTrial();
 
-		if (TRACKER::harp.isReady()) {
+	}
 
-			auto discardByHarp = [&](const HarpResult& result) {
-				walker->action 			 = DISCARD;
-				walker->discardingReason = result.isPlausible() ? DISCARDED_BY_HARP_UNKEEP : DiscardingReason(DISCARDED_BY_HARP_L1 + result.level - 1);
-				harpLabel 				 = result.getLabel();
-				for (int no : result.brokenRules) TRACKER::trackerLogger.log_discard_HARP_RULE[no].fetch_add(1);
-			};
+	return save(writer);
 
-			if (walker->action == KEEP) {
-				const HarpResult result = TRACKER::harp.evaluate(streamline);
-				harpLabel = result.getLabel();
-				if (!TRACKER::harp.isKept(result)) discardByHarp(result);
+}
 
-			// The pathway rules of HARP discard most of the implausible streamlines before they are complete, e.g. when they enter CSF
-			} else if ( (walker->action == DISCARD) && ((walker->discardingReason == DISCARD_REGION_REACHED) || (walker->discardingReason == REQUIRED_ROI_NOT_MET)) ) {
-				const HarpResult result = TRACKER::harp.evaluateUnfinished(streamline, walker->discardingReason == REQUIRED_ROI_NOT_MET);
-				if (!result.brokenRules.empty() && !TRACKER::harp.isKept(result)) discardByHarp(result);
-			}
+void TrackingThread::finishTrial()
+{
+
+	if ( (walker->action != DISCARD) && (walker->action != FAIL)) walker->action = KEEP;
+
+	// The last step of a side has no length if it is cut completely, e.g. when the first side has already reached the maximum length
+	if (walker->action == KEEP) {
+		if ((streamline.size() > 2) && (streamline.back() == streamline[streamline.size()-2])) {
+			streamline.pop_back();
+			walker->seedInd = std::min(walker->seedInd, int(streamline.size())-1);
 		}
+		if ((streamline.size() > 2) && (streamline[0] == streamline[1])) {
+			streamline.erase(streamline.begin());
+			walker->seedInd = std::max(walker->seedInd-1, 0);
+		}
+	}
+
+	if (TRACKER::harp.isReady()) {
+
+		auto discardByHarp = [&](const HarpResult& result) {
+			walker->action 			 = DISCARD;
+			walker->discardingReason = result.isPlausible() ? DISCARDED_BY_HARP_UNKEEP : DiscardingReason(DISCARDED_BY_HARP_L1 + result.level - 1);
+			harpLabel 				 = result.getLabel();
+			for (int no : result.brokenRules) TRACKER::trackerLogger.log_discard_HARP_RULE[no].fetch_add(1);
+		};
+
+		if (walker->action == KEEP) {
+			const HarpResult result = TRACKER::harp.evaluate(streamline);
+			harpLabel = result.getLabel();
+			if (!TRACKER::harp.isKept(result)) discardByHarp(result);
+
+		// The pathway rules of HARP discard most of the implausible streamlines before they are complete, e.g. when they enter CSF
+		} else if ( (walker->action == DISCARD) && ((walker->discardingReason == DISCARD_REGION_REACHED) || (walker->discardingReason == REQUIRED_ROI_NOT_MET)) ) {
+			const HarpResult result = TRACKER::harp.evaluateUnfinished(streamline, walker->discardingReason == REQUIRED_ROI_NOT_MET);
+			if (!result.brokenRules.empty() && !TRACKER::harp.isKept(result)) discardByHarp(result);
+		}
+	}
         
         // At this point tracking of the streamline is complete and one of the following decisions is made:
         // - DISCARD
         // - FAIL
-		// - KEEP
+	// - KEEP
 
-		if (walker->action == DISCARD) {
+	if (walker->action == DISCARD) {
 
-			switch (walker->discardingReason) {
-			case TOO_SHORT:
-				disp(MSG_DEBUG, "TOO_SHORT");
-				TRACKER::trackerLogger.log_discard_TOO_SHORT.fetch_add(1);
-				break;
-			case TOO_LONG:
-				disp(MSG_DEBUG, "TOO_LONG");
-				TRACKER::trackerLogger.log_discard_TOO_LONG.fetch_add(1);
-				break;
-			case DISCARD_REGION_REACHED:
-				disp(MSG_DEBUG, "DISCARD_REGION_REACHED");
-				TRACKER::trackerLogger.log_discard_DISCARD_ROI_REACHED.fetch_add(1);
-				break;
-			case REQUIRED_ROI_NOT_MET:
-				disp(MSG_DEBUG, "REQUIRED_ROI_NOT_MET");
-				TRACKER::trackerLogger.log_discard_REQUIRED_ROI_NOT_MET.fetch_add(1);
-				break;
-			case REQUIRED_ORDER_NOT_MET:
-				disp(MSG_DEBUG, "REQUIRED_ROI_ORDER_NOT_MET");
-				TRACKER::trackerLogger.log_discard_REQUIRED_ROI_ORDER_NOT_MET.fetch_add(1);
-				break;
-			case CANT_MEET_STOP_CONDITION:
-				disp(MSG_DEBUG, "CANT_MEET_STOP_CONDITION");
-				TRACKER::trackerLogger.log_discard_CANT_MEET_STOP_CONDITION.fetch_add(1);
-				break;
-			case ENDED_INSIDE_DISCARD_ROI:
-				disp(MSG_DEBUG, "ENDED_INSIDE_DISCARD_ROI");
-				TRACKER::trackerLogger.log_discard_ENDED_INSIDE_DISCARD_ROI.fetch_add(1);
-				break;
-			case REACHED_TIME_LIMIT:
-				disp(MSG_DEBUG, "REACHED_TIME_LIMIT");
-				TRACKER::trackerLogger.log_discard_REACHED_TIME_LIMIT.fetch_add(1);
-				break;
-			case DISCARDED_BY_HARP_L1:
-				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L1: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
-				TRACKER::trackerLogger.log_discard_HARP_L1.fetch_add(1);
-				break;
-			case DISCARDED_BY_HARP_L2:
-				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L2: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
-				TRACKER::trackerLogger.log_discard_HARP_L2.fetch_add(1);
-				break;
-			case DISCARDED_BY_HARP_L3:
-				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L3: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
-				TRACKER::trackerLogger.log_discard_HARP_L3.fetch_add(1);
-				break;
-			case DISCARDED_BY_HARP_L4:
-				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L4: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
-				TRACKER::trackerLogger.log_discard_HARP_L4.fetch_add(1);
-				break;
-			case DISCARDED_BY_HARP_L5:
-				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L5: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
-				TRACKER::trackerLogger.log_discard_HARP_L5.fetch_add(1);
-				break;
-			case DISCARDED_BY_HARP_L6:
-				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L6: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
-				TRACKER::trackerLogger.log_discard_HARP_L6.fetch_add(1);
-				break;
-			case DISCARDED_BY_HARP_L7:
-				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L7: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
-				TRACKER::trackerLogger.log_discard_HARP_L7.fetch_add(1);
-				break;
-			case DISCARDED_BY_HARP_L8:
-				disp(MSG_DEBUG, "DISCARDED_BY_HARP_L8: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
-				TRACKER::trackerLogger.log_discard_HARP_L8.fetch_add(1);
-				break;
-			case DISCARDED_BY_HARP_UNKEEP:
-				disp(MSG_DEBUG, "DISCARDED_BY_HARP_UNKEEP: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
-				TRACKER::trackerLogger.log_discard_HARP_UNKEEP.fetch_add(1);
-				break;
-			default:
-				break;
-			}
-
+		switch (walker->discardingReason) {
+		case TOO_SHORT:
+			disp(MSG_DEBUG, "TOO_SHORT");
+			TRACKER::trackerLogger.log_discard_TOO_SHORT.fetch_add(1);
+			break;
+		case TOO_LONG:
+			disp(MSG_DEBUG, "TOO_LONG");
+			TRACKER::trackerLogger.log_discard_TOO_LONG.fetch_add(1);
+			break;
+		case DISCARD_REGION_REACHED:
+			disp(MSG_DEBUG, "DISCARD_REGION_REACHED");
+			TRACKER::trackerLogger.log_discard_DISCARD_ROI_REACHED.fetch_add(1);
+			break;
+		case REQUIRED_ROI_NOT_MET:
+			disp(MSG_DEBUG, "REQUIRED_ROI_NOT_MET");
+			TRACKER::trackerLogger.log_discard_REQUIRED_ROI_NOT_MET.fetch_add(1);
+			break;
+		case REQUIRED_ORDER_NOT_MET:
+			disp(MSG_DEBUG, "REQUIRED_ROI_ORDER_NOT_MET");
+			TRACKER::trackerLogger.log_discard_REQUIRED_ROI_ORDER_NOT_MET.fetch_add(1);
+			break;
+		case CANT_MEET_STOP_CONDITION:
+			disp(MSG_DEBUG, "CANT_MEET_STOP_CONDITION");
+			TRACKER::trackerLogger.log_discard_CANT_MEET_STOP_CONDITION.fetch_add(1);
+			break;
+		case ENDED_INSIDE_DISCARD_ROI:
+			disp(MSG_DEBUG, "ENDED_INSIDE_DISCARD_ROI");
+			TRACKER::trackerLogger.log_discard_ENDED_INSIDE_DISCARD_ROI.fetch_add(1);
+			break;
+		case REACHED_TIME_LIMIT:
+			disp(MSG_DEBUG, "REACHED_TIME_LIMIT");
+			TRACKER::trackerLogger.log_discard_REACHED_TIME_LIMIT.fetch_add(1);
+			break;
+		case DISCARDED_BY_HARP_L1:
+			disp(MSG_DEBUG, "DISCARDED_BY_HARP_L1: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+			TRACKER::trackerLogger.log_discard_HARP_L1.fetch_add(1);
+			break;
+		case DISCARDED_BY_HARP_L2:
+			disp(MSG_DEBUG, "DISCARDED_BY_HARP_L2: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+			TRACKER::trackerLogger.log_discard_HARP_L2.fetch_add(1);
+			break;
+		case DISCARDED_BY_HARP_L3:
+			disp(MSG_DEBUG, "DISCARDED_BY_HARP_L3: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+			TRACKER::trackerLogger.log_discard_HARP_L3.fetch_add(1);
+			break;
+		case DISCARDED_BY_HARP_L4:
+			disp(MSG_DEBUG, "DISCARDED_BY_HARP_L4: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+			TRACKER::trackerLogger.log_discard_HARP_L4.fetch_add(1);
+			break;
+		case DISCARDED_BY_HARP_L5:
+			disp(MSG_DEBUG, "DISCARDED_BY_HARP_L5: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+			TRACKER::trackerLogger.log_discard_HARP_L5.fetch_add(1);
+			break;
+		case DISCARDED_BY_HARP_L6:
+			disp(MSG_DEBUG, "DISCARDED_BY_HARP_L6: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+			TRACKER::trackerLogger.log_discard_HARP_L6.fetch_add(1);
+			break;
+		case DISCARDED_BY_HARP_L7:
+			disp(MSG_DEBUG, "DISCARDED_BY_HARP_L7: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+			TRACKER::trackerLogger.log_discard_HARP_L7.fetch_add(1);
+			break;
+		case DISCARDED_BY_HARP_L8:
+			disp(MSG_DEBUG, "DISCARDED_BY_HARP_L8: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+			TRACKER::trackerLogger.log_discard_HARP_L8.fetch_add(1);
+			break;
+		case DISCARDED_BY_HARP_UNKEEP:
+			disp(MSG_DEBUG, "DISCARDED_BY_HARP_UNKEEP: %s", getHarpDictionary().getLabelName(harpLabel).c_str());
+			TRACKER::trackerLogger.log_discard_HARP_UNKEEP.fetch_add(1);
+			break;
+		default:
+			break;
 		}
-
-		if (walker->action == FAIL) {
-
-			switch (walker->failingReason) {
-			case FAILED_BY_THE_ALGORITHM_AT_INITIALIZATION:
-				disp(MSG_DEBUG, "FAILED_BY_THE_ALGORITHM_AT_INITIALIZATION");
-				TRACKER::trackerLogger.log_failed_BY_THE_ALGORITHM_AT_INITIALIZATION.fetch_add(1);
-				break;
-			case FAILED_BY_THE_ALGORITHM:
-				disp(MSG_DEBUG, "FAILED_BY_THE_ALGORITHM");
-				TRACKER::trackerLogger.log_failed_BY_THE_ALGORITHM.fetch_add(1);
-				break;
-			default:
-				break;
-			}
-
-		}
-
-		if (walker->action != KEEP) {
-			delete walker;
-			streamline.clear();
-			walker = TRACKER::pw.createWalker(&streamline,trialNo+1);
-		}
-		
-		trialNo++;
 
 	}
 
+	if (walker->action == FAIL) {
+
+		switch (walker->failingReason) {
+		case FAILED_BY_THE_ALGORITHM_AT_INITIALIZATION:
+			disp(MSG_DEBUG, "FAILED_BY_THE_ALGORITHM_AT_INITIALIZATION");
+			TRACKER::trackerLogger.log_failed_BY_THE_ALGORITHM_AT_INITIALIZATION.fetch_add(1);
+			break;
+		case FAILED_BY_THE_ALGORITHM:
+			disp(MSG_DEBUG, "FAILED_BY_THE_ALGORITHM");
+			TRACKER::trackerLogger.log_failed_BY_THE_ALGORITHM.fetch_add(1);
+			break;
+		default:
+			break;
+		}
+
+	}
+
+	if (walker->action != KEEP) {
+		delete walker;
+		streamline.clear();
+		walker = TRACKER::pw.createWalker(&streamline,trialNo+1);
+	}
+	
+	trialNo++;
+
+}
+
+bool TrackingThread::save(TractogramWriter* writer)
+{
 
 	if (walker->action == KEEP) {
 

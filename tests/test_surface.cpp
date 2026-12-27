@@ -99,9 +99,9 @@ TEST_CASE("neighbors")
 
 TEST_CASE("connected components")
 {
-    Surface small = makeBox(1);
-    Surface big   = surfMakeBox({10,16,10,16,10,16});
-    Surface both  = surfMerge(small, big);
+    Surface smallBox = makeBox(1);
+    Surface big      = surfMakeBox({10,16,10,16,10,16});
+    Surface both     = surfMerge(smallBox, big);
     CHECK(both.nv == 16);
     CHECK(both.nf == 24);
 
@@ -144,13 +144,13 @@ TEST_CASE("isPointInside")
 
 TEST_CASE("point check of closed, open and mixed surfaces")
 {
-    float in[3] = {0.1f, 0.2f, 0.3f}, near[3] = {0.95f, 0.3f, 0.2f}, out[3] = {1.05f, 0.3f, 0.2f}, moved[3] = {10.95f, 0.3f, 0.2f};
+    float in[3] = {0.1f, 0.2f, 0.3f}, nearBorder[3] = {0.95f, 0.3f, 0.2f}, out[3] = {1.05f, 0.3f, 0.2f}, moved[3] = {10.95f, 0.3f, 0.2f};
 
     auto check = [&](Surface& s) {
         CHECK(s.isPointInside(in));
-        CHECK(s.isPointInside(near));   // In a voxel at the boundary
+        CHECK(s.isPointInside(nearBorder));   // In a voxel at the boundary
         CHECK_FALSE(s.isPointInside(out));
-        CHECK(s.distToPoint(near) == Approx(0.05).epsilon(0.01));
+        CHECK(s.distToPoint(nearBorder) == Approx(0.05).epsilon(0.01));
         CHECK(s.distToPoint(out)  == Approx(-0.05).epsilon(0.01));
     };
 
@@ -199,7 +199,7 @@ TEST_CASE("point check of closed, open and mixed surfaces")
         for (int n = 0; n < box.nv; n++) box.vertices[n][0] += 10;
         box.enablePointCheck(0.25f);
         CHECK(box.isPointInside(moved));
-        CHECK_FALSE(box.isPointInside(near));
+        CHECK_FALSE(box.isPointInside(nearBorder));
     }
 
     SUBCASE("surfaces that are changed before enabling the point check") {
@@ -210,7 +210,7 @@ TEST_CASE("point check of closed, open and mixed surfaces")
         s.applyAffineTransform(shift);
         s.enablePointCheck(0.25f);
         CHECK(s.isPointInside(moved));
-        CHECK_FALSE(s.isPointInside(near));
+        CHECK_FALSE(s.isPointInside(nearBorder));
     }
 }
 
@@ -259,6 +259,160 @@ TEST_CASE("intersectSegment")
     CHECK_FALSE(std::get<0>(missing));
     CHECK_FALSE(std::get<1>(missing));
     CHECK(std::isnan(std::get<2>(missing)));
+}
+
+TEST_CASE("intersectSegment knows where the end is, after passing voxels without the surface")
+{
+    // Segments start close to the first box and end in the second one, or the other way around. Voxels in between are outside.
+    Surface surf = surfMerge(surfMakeBox({0,2,-2,2,-2,2}), surfMakeBox({5,8,-2,2,-2,2}));
+    for (bool isFast : {false, true}) {
+        surf.useFastInsideTest(isFast);
+        surf.enablePointCheck(0.5f);
+        for (float x : {5.001f, 5.1f, 6.5f}) {
+            INFO("fast: ", isFast, ", x: ", x);
+            Point3D beg = {2.05f,0.1f,0.2f}, end = {x,0.1f,0.2f};
+            LineSegment seg;
+            seg.beg = beg.data();
+            seg.end = end.data();
+            seg.len = dist(beg, end);
+            for (int i = 0; i < 3; i++) seg.dir[i] = (end[i]-beg[i])/seg.len;
+            auto [begInside, endInside, distance, face, insideToOutside, boundary] = surf.intersectSegment(&seg);
+            CHECK_FALSE(begInside);
+            CHECK(endInside);
+            CHECK(distance == Approx(2.95));
+            (void)face; (void)insideToOutside; (void)boundary;
+        }
+    }
+}
+
+TEST_CASE("sheets: points and segments")
+{
+    // The mesh is at the edge of the voxels for some of the grids. Sheets are then in voxels without a face.
+    std::mt19937 gen(1);
+    std::uniform_real_distribution<float> pos(-3.5f,3.5f), unit(0,1);
+    for (float gridRes : {0.25f, 0.5f, 1.0f, 2.0f}) for (float half : {1.0f, 1.25f, 1.5f, 2.0f, 2.5f, 1.37f}) for (bool isMixed : {false, true}) {
+
+        INFO("grid: ", gridRes, ", half: ", half, ", mixed: ", isMixed);
+        Surface box = surfMakeBox({-half,half,-half,half,-half,half});
+        if (isMixed) box = surfMerge(surfMakeBox({10,12,-1,1,-1,1}), makeOpenBox(half));
+        else         box.make2D();
+        box.enablePointCheck(gridRes);
+        REQUIRE(box.hasSheet());
+
+        auto isIn = [&](const double* p) {
+            const double depth = half - std::max({std::fabs(p[0]), std::fabs(p[1]), std::fabs(p[2])});
+            return (depth >= 0) && (depth <= SURFTHICKNESS);
+        };
+
+        int wrongPoint = 0, wrongSegment = 0, crossing = 0;
+        for (int n = 0; n < 500; n++) {
+            // Points around the face at y = half, which both surfaces have
+            const float y = half + (unit(gen) - 0.7f)*0.005f;
+            float  p[3]   = {0.8f*half*(2*unit(gen)-1), y, 0.8f*half*(2*unit(gen)-1)};
+            double pd[3]  = {p[0],p[1],p[2]};
+            const double depth = double(half) - y;
+            if ((std::fabs(depth) > 1e-6) && (std::fabs(depth-SURFTHICKNESS) > 1e-6)) wrongPoint += (box.isPointInside(p) != isIn(pd));
+
+            // Segments through the same face
+            Point3D beg = {0.7f*half*(2*unit(gen)-1), half + 0.6f*unit(gen) + 0.01f, 0.7f*half*(2*unit(gen)-1)}, end = beg;
+            end[0] += 0.1f*pos(gen)*half/3.5f;
+            end[1]  = half - 0.6f*unit(gen) - 0.01f;
+            if (n % 2) std::swap(beg, end);
+            LineSegment seg;
+            seg.beg = beg.data();
+            seg.end = end.data();
+            vec3sub(seg.dir, seg.end, seg.beg);
+            seg.len = norm(seg.dir);
+            normalize(seg.dir);
+            const auto   out   = box.intersectSegment(&seg);
+            const double entry = std::get<5>(out), exit = box.findSheetTransition(&seg, false, entry + 1e-6);
+            const double slope = std::fabs(seg.dir[1]);
+            const double outer = std::fabs(beg[1]-half)/slope, inner = std::fabs(beg[1]-half+SURFTHICKNESS)/slope;
+            crossing++;
+            wrongSegment += std::get<0>(out) || std::get<1>(out) || !(std::fabs(entry - std::min(outer,inner)) < 1e-5) || !(std::fabs(exit - std::max(outer,inner)) < 1e-5);
+        }
+        CHECK(wrongPoint   == 0);
+        CHECK(wrongSegment == 0);
+        CHECK(crossing     == 500);
+    }
+}
+
+TEST_CASE("sheets: the side is correct at sharp edges and vertices")
+{
+    // Spikes that point outwards and inwards. All points of a sheet are in (or out of) the volume of the same surface.
+    std::vector<std::vector<int>> faces = {{0,2,1},{0,3,2},{0,1,4},{1,2,4},{2,3,4},{3,0,4}};
+    std::mt19937 gen(1);
+    std::uniform_real_distribution<float> unit(0,1);
+    std::normal_distribution<float> normal;
+
+    for (float height : {5.0f, 0.3f}) for (bool isInsideOut : {false, true}) {
+        INFO("height: ", height, ", inside out: ", isInsideOut);
+        std::vector<std::vector<float>> vertices = {{-1,-0.2f,0},{1,-0.2f,0},{1,0.2f,0},{-1,0.2f,0},{0.1f,0,height}};
+        Surface volume(vertices, faces);
+        volume.enablePointCheck(0.5f);
+        Surface sheet(vertices, faces);
+        if (isInsideOut) sheet.flipNormalsOfFaces();
+        sheet.make2D();
+        sheet.enablePointCheck(0.5f);
+
+        const std::vector<std::pair<int,int>> edges = {{0,1},{1,2},{2,3},{3,0},{0,4},{1,4},{2,4},{3,4}};
+        int wrong = 0, inside = 0;
+        for (int n = 0; n < 40000; n++) {
+            const auto [a, b] = edges[n % edges.size()];
+            const float t = (n % 3) ? unit(gen) : 0;
+            float p[3];
+            for (int m = 0; m < 3; m++) p[m] = vertices[a][m] + t*(vertices[b][m]-vertices[a][m]) + 0.0007f*normal(gen);
+            const double dist = std::sqrt(volume.squaredDistToPoint(p));
+            if ((dist < 1e-6) || (std::fabs(dist-SURFTHICKNESS) < 1e-6)) continue;
+            const bool expected = (volume.isPointInside_basedOnWindingNumber(p) != isInsideOut) && (dist < SURFTHICKNESS);
+            wrong  += (sheet.isPointInside(p) != expected);
+            inside += expected;
+        }
+        CHECK(wrong  == 0);
+        CHECK(inside > 1000);
+    }
+}
+
+TEST_CASE("intersectSegment finds the closest face")
+{
+    // Large faces are in many voxels, so a segment can hit them after leaving the voxel, and there can be a closer face in between
+    std::mt19937 gen(1);
+    std::uniform_real_distribution<float> pos(-3,3), shift(-0.7f,0.7f);
+    std::vector<std::vector<float>> vertices;
+    std::vector<std::vector<int>>   faces;
+    for (int n = 0; n < 40; n += 4) {
+        for (int i = 0; i < 4; i++) vertices.push_back({pos(gen),pos(gen),pos(gen)});
+        for (const auto& f : std::vector<std::vector<int>>{{0,1,2},{0,3,1},{1,3,2},{0,2,3}}) faces.push_back({n+f[0],n+f[1],n+f[2]});
+    }
+
+    for (bool is2D : {false, true}) {
+        Surface surf(vertices, faces);
+        surf.interpretAs2D = is2D;
+        surf.enablePointCheck(1);
+        int hits = 0, wrong = 0;
+        for (int n = 0; n < 20000; n++) {
+            Point3D beg = {pos(gen),pos(gen),pos(gen)}, end;
+            for (int i = 0; i < 3; i++) end[i] = beg[i] + shift(gen);
+            LineSegment seg;
+            seg.beg = beg.data();
+            seg.end = end.data();
+            seg.len = dist(beg, end);
+            for (int i = 0; i < 3; i++) seg.dir[i] = (end[i]-beg[i])/seg.len;
+
+            double closest = DBL_MAX, d;
+            for (int k = 0; k < surf.nf; k++) {
+                d = NAN;
+                findSegmentTriangleIntersection(&surf, k, seg.beg, seg.end, NULL, &d);
+                if (!std::isnan(d)) closest = std::min(closest, d);
+            }
+            const double found = std::get<2>(surf.intersectSegment(&seg));
+            hits  += (closest < DBL_MAX);
+            wrong += (closest < DBL_MAX) ? !(std::abs(found-closest) < 1e-5) : !std::isnan(found);
+        }
+        INFO("2D: ", is2D);
+        CHECK(hits > 1000);
+        CHECK(wrong == 0);
+    }
 }
 
 TEST_CASE("findSegmentTriangleIntersection")
@@ -479,6 +633,153 @@ TEST_CASE("intersectSegment gives the same output when it skips segments that ca
         }
         CHECK(different == 0);
         CHECK(intersecting > 200);
+    }
+}
+
+// Points of a streamline are shared between its segments
+TEST_CASE("segments that use the result of the previous segment give the same results")
+{
+    Surface surf = surfMakeBox({-20,20,-15,15,-10,10});
+    surf.enablePointCheck(1);
+
+    std::mt19937 gen(1);
+    std::normal_distribution<float> normal(0, 1);
+    auto same = [](double a, double b) {return (a == b) || (std::isnan(a) && std::isnan(b));};
+
+    int different = 0, inside = 0;
+    for (int repeat = 0; repeat < 200; repeat++) {
+        Surface::LastPoint lastPoint;
+        Point3D beg = {10*normal(gen), 10*normal(gen), 10*normal(gen)};
+        for (int n = 0; n < 100; n++) {
+            Point3D end = {beg[0] + 0.5f*normal(gen), beg[1] + 0.5f*normal(gen), beg[2] + 0.5f*normal(gen)};
+            LineSegment seg;
+            seg.beg = beg.data();
+            seg.end = end.data();
+            vec3sub(seg.dir, seg.end, seg.beg);
+            seg.len = norm(seg.dir);
+            normalize(seg.dir);
+
+            const auto [aBeg, aEnd, aDist, aFace, aOut, aTrans] = surf.intersectSegment(&seg);
+            const auto [bBeg, bEnd, bDist, bFace, bOut, bTrans] = surf.intersectSegment(&seg, &lastPoint);
+            different += !((aBeg == bBeg) && (aEnd == bEnd) && same(aDist, bDist) && (aFace == bFace) && (aOut == bOut) && same(aTrans, bTrans));
+            inside    += aEnd;
+            beg = end;
+        }
+    }
+    CHECK(different == 0);
+    CHECK(inside > 1000);
+}
+
+TEST_CASE("mask with boundary has the winding number of each voxel")
+{
+    // Closed parts that overlap, that are in each other, and that are separate, and one with an open part
+    Surface closed = surfMerge(surfMerge(surfMakeBox({-10,10,-8,8,-6,6}), surfMakeBox({4,14,-3,3,-3,3})), surfMakeBox({18,24,-5,5,-4,4}));
+    Surface inner  = surfMakeBox({-6,-1,-3,3,-3,3});
+    inner.flipNormalsOfFaces();
+    closed = surfMerge(closed, inner);
+
+    for (int type = 0; type < 3; type++) {
+        INFO("type: ", type);
+        Surface surf = (type == 1) ? surfMerge(closed, makeOpenBox(4)) : closed;
+        if (type == 2) surf.make2D(); else surf.make3D();
+
+        Image<int8_t> mask;
+        std::vector<std::vector<std::vector<std::vector<int>>>> grid;
+        REQUIRE(mapSurface2Image(&surf, &mask, 0.7f, NULL, &grid, MASK_WITH_BOUNDARY));
+
+        closed.prepIglAABBTree();
+        int wrong = 0, inside = 0, boundary = 0, unordered = 0;
+        for (int64_t n = 0; n < mask.numel; n++) {
+            int64_t ijk[3];
+            float   p[3];
+            mask.ind2sub(n, ijk[0], ijk[1], ijk[2]);
+            mask.to_xyz(n, p);
+            const auto& faces = grid[ijk[0]][ijk[1]][ijk[2]];
+            const int expected = !faces.empty() ? BOUNDARY : (((type != 2) && closed.isPointInside_basedOnWindingNumber(p)) ? INSIDE : OUTSIDE);
+            wrong     += (mask.data[n] != expected);
+            inside    += (mask.data[n] == INSIDE);
+            boundary  += (mask.data[n] == BOUNDARY);
+            unordered += !std::is_sorted(faces.begin(), faces.end());
+        }
+        CHECK(wrong     == 0);
+        CHECK(unordered == 0);
+        CHECK(boundary  > 1000);
+        CHECK((inside > 1000) == (type != 2));
+    }
+}
+
+TEST_CASE("fast inside test gives the same results")
+{
+    Surface box = surfMakeBox({-10,10,-8,8,-6,6});
+
+    // Points can be in several parts at once
+    Surface overlapping = surfMerge(surfMerge(box, surfMakeBox({-3,15,-3,3,-3,3})), surfMerge(makeSphere(7, 64), surfMakeBox({10,14,-8,8,-6,6})));
+
+    // Normals point inwards
+    Surface flipped = box;
+    flipped.flipNormalsOfFaces();
+
+    // A box with a hole inside, and a separate box with normals that point inwards
+    Surface hole = surfMakeBox({-5,5,-5,5,-4,4}), away = surfMakeBox({12,20,-8,8,-6,6});
+    hole.flipNormalsOfFaces();
+    away.flipNormalsOfFaces();
+    Surface hollow = surfMerge(surfMerge(box, hole), away);
+
+    Surface open = surfMerge(box, makeOpenBox());
+    Surface sheet = box;
+    sheet.make2D();
+
+    std::mt19937 gen(1);
+    std::normal_distribution<float> normal(0, 1);
+    auto same = [](double a, double b) {return (a == b) || (std::isnan(a) && std::isnan(b));};
+
+    const std::vector<std::pair<std::string,Surface*>> surfaces = {{"box", &box}, {"overlapping", &overlapping}, {"flipped", &flipped}, {"hollow", &hollow}, {"open", &open}, {"2D", &sheet}};
+    for (const auto& [name, original] : surfaces) for (float gridRes : {1.0f, 2.5f}) for (bool useGrid : {false, true}) {
+
+        const std::string surfaceName = name;
+        INFO("surface: ", surfaceName, ", grid ", gridRes, ", points on a grid: ", useGrid);
+
+        Surface surf = *original;
+        surf.enablePointCheck(gridRes);
+        Surface fast = surf;
+        fast.useFastInsideTest(true);
+
+        // Many of the points on the grid are exactly on the faces, the edges and the corners
+        auto move = [&](Point3D p, float scale) {
+            for (float& x : p) {
+                x += scale*normal(gen);
+                if (useGrid) x = std::round(x*2)/2;
+            }
+            return p;
+        };
+
+        int different = 0, inside = 0, crossing = 0;
+        const int repeats = 100;
+        for (int repeat = 0; repeat < repeats; repeat++) {
+            Surface::LastPoint lastPoint;
+            Point3D beg = move({0,0,0}, 6);
+            for (int n = 0; n < 50; n++) {
+                Point3D end = move(beg, (n % 10 == 0) ? 4 : 0.7f);
+                LineSegment seg;
+                seg.beg = beg.data();
+                seg.end = end.data();
+                vec3sub(seg.dir, seg.end, seg.beg);
+                seg.len = norm(seg.dir);
+                if (seg.len == 0) continue;
+                normalize(seg.dir);
+
+                const auto [aBeg, aEnd, aDist, aFace, aOut, aTrans] = surf.intersectSegment(&seg);
+                const auto [bBeg, bEnd, bDist, bFace, bOut, bTrans] = fast.intersectSegment(&seg, (repeat % 4 == 0) ? NULL : &lastPoint);
+                different += !((aBeg == bBeg) && (aEnd == bEnd) && same(aDist, bDist) && (aFace == bFace) && (aOut == bOut) && same(aTrans, bTrans));
+                different += (surf.isPointInside(end.data()) != fast.isPointInside(end.data())) || (surf.isCloserThan(end.data(), 0.3f) != fast.isCloserThan(end.data(), 0.3f));
+                inside    += aEnd;
+                crossing  += !std::isnan(aDist);
+                beg = end;
+            }
+        }
+        CHECK(different == 0);
+        CHECK(crossing > 100);
+        if ((original == &box) || (original == &overlapping)) CHECK(inside > 500);
     }
 }
 

@@ -12,6 +12,8 @@
 
 namespace NIBR {
 
+class PTT_CUDA;
+
 namespace TRACKER 
 {
 
@@ -20,6 +22,7 @@ extern Algorithm_Type  algorithm;
 extern int             nThreads;
 extern int             runTimeLimit;
 extern int             idleTimeLimit;
+extern bool            useCuda;             // Streamlines are propagated on the GPU
 extern Seed            seed;
 extern bool            saveSeedIndex;
 extern Pathway 		   pw;
@@ -86,6 +89,9 @@ Pathway&                getPathway();
 Params_PTT&             getParamsPTT();
 Harp&                   getHarp();
 std::vector<HarpLabel>& getHarpLabels();    // Same order as the streamlines
+
+// Same as running TrackingThread::track for all the seeds, but streamlines are propagated on the GPU. Returns false if there was a problem with the GPU.
+bool trackWithCuda(PTT_CUDA& gpu, TractogramWriter* writer);
 
 int  runTime();
 int  idleTime();

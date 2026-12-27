@@ -36,6 +36,7 @@ NIBR::Walker* NIBR::Pathway::createWalker(std::vector<Point3D>* streamline) {
         walker->entry_status.push_back(notEnteredYet);
         walker->isDone.push_back(false);
     }
+    walker->lastPoint.resize(ruleCnt);
     
     return walker;
 }

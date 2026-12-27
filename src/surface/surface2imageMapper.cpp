@@ -43,26 +43,39 @@ void NIBR::surfaceMaskWithBoundary(NIBR::Image<int8_t>* img, NIBR::Surface* surf
     Surface& closed = surf->getClosedPart();
     closed.prepIglAABBTree();
 
+    // Winding number is slow, and it can only change at the boundary. So it is computed once for consecutive voxels that are not on the boundary.
     auto getMaskAndBoundary = [&](const NIBR::MT::TASK& task)->void {
 
-        int64_t ind = task.no;
+        const int64_t j = int64_t(task.no) % img->imgDims[1];
+        const int64_t k = int64_t(task.no) / img->imgDims[1];
+        bool isKnown  = false;
+        bool isInside = false;
 
-        if (img->data[ind]!=0) {
-            img->data[ind]=BOUNDARY;
-            return;
-        }
+        for (int64_t i = 0; i < img->imgDims[0]; i++) {
 
-        if (surf->interpretAs2D == false) {
-            float p[3];
-            img->to_xyz(ind,p);
-            if (closed.isPointInside_basedOnWindingNumber(p)) {
-                img->data[ind]=INSIDE;
+            const int64_t ind = img->sub2ind(i,j,k);
+
+            if (img->data[ind]!=0) {
+                img->data[ind] = BOUNDARY;
+                isKnown        = false;
+                continue;
             }
+
+            if (surf->interpretAs2D) continue;
+
+            if (!isKnown) {
+                float p[3];
+                img->to_xyz(ind,p);
+                isInside = closed.isPointInside_basedOnWindingNumber(p);
+                isKnown  = true;
+            }
+
+            if (isInside) img->data[ind] = INSIDE;
         }
 
     };
     
-    NIBR::MT::MTRUN(img->numel, "Computing mask and boundary", getMaskAndBoundary);
+    NIBR::MT::MTRUN(img->imgDims[1]*img->imgDims[2], "Computing mask and boundary", getMaskAndBoundary);
 
 }
 

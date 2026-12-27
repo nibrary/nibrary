@@ -1,4 +1,5 @@
 #include "harpSegmentation.h"
+#include "base/multithreader.h"
 #include "surface/surface_operators.h"
 
 #include <sstream>
@@ -40,12 +41,20 @@ bool NIBR::readHarpSurface(const std::string& fname, std::map<HarpRegion, Surfac
     }
     if (masks.empty()) return fail(fname, "The surface does not have any HARP region");
 
-    bool isClosed = true;
-    for (auto& [region, mask] : masks) {
-        Surface& part = surfaces[region];
-        part = applyMask(surf, mask);
-        if ((part.nf < 1) || !part.isClosed()) isClosed = fail(fname, "The surface of " + getHarpDictionary().getName(region) + " is not closed");
+    std::vector<HarpRegion> regions;
+    for (const auto& m : masks) {
+        regions.push_back(m.first);
+        surfaces[m.first];
     }
+    MT::MTRUN(regions.size(), [&](const MT::TASK& task) {
+        Surface& part = surfaces.at(regions[task.no]);
+        part = applyMask(surf, masks.at(regions[task.no]));
+        part.isClosed();
+    });
+
+    bool isClosed = true;
+    for (auto& [region, part] : surfaces)
+        if ((part.nf < 1) || !part.isClosed()) isClosed = fail(fname, "The surface of " + getHarpDictionary().getName(region) + " is not closed");
     return isClosed;
 }
 
@@ -83,10 +92,11 @@ bool NIBR::readHarpImage(const std::string& fname, Image<int>& img, std::map<Har
     return !regions.empty() || fail(fname, "The image does not have any HARP region");
 }
 
-bool HarpSegmentation::read(const std::string& fname)
+bool HarpSegmentation::read(const std::string& fname, bool fastInsideTest)
 {
     pathway = std::make_unique<Pathway>();
     pathway->enableTracking(false);
+    pathway->useFastInsideTest(fastInsideTest);
     ruleNos.clear();
 
     auto add = [&](HarpRegion region, PathwayRule rule) {
@@ -98,14 +108,23 @@ bool HarpSegmentation::read(const std::string& fname)
     if (isHarpSurface(fname)) {
         std::map<HarpRegion, Surface> surfaces;
         if (!readHarpSurface(fname, surfaces)) return false;
-        for (const auto& [region, surf] : surfaces) {
+        std::vector<Surface*> parts;                            // Deleted by the pathway
+        for (const auto& s : surfaces) parts.push_back(new Surface(s.second));
+        MT::MTRUN(parts.size(), [&](const MT::TASK& task) {parts[task.no]->prepIglAABBTree();});
+
+        std::size_t n = 0;
+        for (const auto& s : surfaces) {
+            const HarpRegion region = s.first;
             PathwayRule rule;
             rule.src                      = surf_src;
             rule.surfaceSource            = "HARP - " + getHarpDictionary().getName(region);
             rule.surfaceUseDim            = surf_useDim_3D;
             rule.surfaceDiscretizationRes = 1;
-            rule.surfSrc                  = new Surface(surf);      // Deleted by the pathway
-            if (!add(region, rule)) return false;
+            rule.surfSrc                  = parts[n++];
+            if (!add(region, rule)) {
+                for (; n < parts.size(); n++) delete parts[n];
+                return false;
+            }
         }
         return true;
     }

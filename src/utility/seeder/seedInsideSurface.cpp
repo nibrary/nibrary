@@ -14,10 +14,7 @@ SeedInsideSurface::~SeedInsideSurface() {
 
 SeederOutputState SeedInsideSurface::getSeed(float* p, int t) {
 
-    SeederOutputState state = checkSeedingLimits();
-
-    if (state!=SEED_OK)
-        return state;
+    if (takeSeed() < 0) return SEED_REACHED_MAX_COUNT;
 
     while (true) {
         
@@ -32,8 +29,6 @@ SeederOutputState SeedInsideSurface::getSeed(float* p, int t) {
             break;
 
     }
-
-    curSeed++;
 
     return SEED_OK;
 

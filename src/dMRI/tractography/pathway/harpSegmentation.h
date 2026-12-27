@@ -25,7 +25,7 @@ namespace NIBR
 
         using RuleNos = std::map<HarpRegion, int, std::greater<HarpRegion>>;     // Finer regions have larger numbers, so they are first
 
-        bool read(const std::string& fname);
+        bool read(const std::string& fname, bool fastInsideTest = false);
 
         const RuleNos& getRegions() const {return ruleNos;}
 

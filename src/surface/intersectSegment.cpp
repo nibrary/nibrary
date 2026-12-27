@@ -1,15 +1,15 @@
 #include "surface.h"
 #include "findSegmentTriangleIntersection.h"
+#include <algorithm>
 #include <cfloat>
 #include <tuple>
 
 // Checks if a segment intersects the surface or not. 
-// <isSegBegInside,isSegEndInside,distFromSegBegToMesh,intersectingFaceIndex,intersectionIsInsideToOutside,boundaryTransitionDist>
+// <isSegBegInside,isSegEndInside,distFromSegBegToMesh,intersectingFaceIndex,intersectionIsInsideToOutside,sheetTransitionDist>
 // distFromBegToMesh      ≠ NAN if the segment is intersecting the mesh. Then intersectingFaceIndex and intersectionIsInsideToOutside are valid.
-// boundaryTransitionDist ≠ NAN if the segment is transitioning through the boundary without intersection.
-// i.e. a segment can transition from the boundary to outside or the other way around, without intersecting the mesh
-// this can happen for example when the segment beg is within SURFTHICKNESS and the end is outside on the opposite of the normal
-std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(const LineSegment* seg) 
+// sheetTransitionDist    ≠ NAN if the surface has a sheet, and the segment enters the surface when it begins outside, or exits when it begins inside.
+// This is not the same as the intersection. A segment coming from the inner side enters the sheet before it reaches the mesh.
+std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(const LineSegment* seg, LastPoint* lastPoint) 
 {  
 
     // Compute ijk of segment.beg and segment.end
@@ -34,26 +34,43 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
 
     if (!isInReach) return std::make_tuple(false,false,NAN,INT_MIN,false,NAN);
 
-    // Returns <isBegInside,isEndInside,dist,intFaceInd,towardsOutside,boundaryTransitionDist>
+    // Returns <isBegInside,isEndInside,dist,intFaceInd,towardsOutside,sheetTransitionDist>
     bool    begIsInside             = false;
     bool    endIsInside             = false;
     double  dist                    = NAN;
     int     intFaceInd              = INT_MIN;
     bool    towardsOutside          = false;
-    double  boundaryTransitionDist  = NAN;
 
     bool    computedBegAndEnd       = false;
     std::set<int> facesDone;
     double  minDist = DBL_MAX;
 
+    auto checkEnds=[&]() {
+        const bool isKnown = (lastPoint != NULL) && std::equal(seg->beg,seg->beg+3,lastPoint->p);
+        begIsInside = isKnown ? lastPoint->isInside : this->isPointInside(seg->beg);
+        endIsInside = this->isPointInside(seg->end);
+        if (lastPoint != NULL) {
+            std::copy_n(seg->end,3,lastPoint->p);
+            lastPoint->isInside = endIsInside;
+        }
+        computedBegAndEnd = true;
+    };
+
+    // Sheets are thinner than the voxels, so voxels don't tell where the ends are
+    const bool isSheet    = hasSheet();
+    bool       isNearMesh = false;
+    if (isSheet) {
+        checkEnds();
+        isNearMesh = begIsInside || endIsInside;
+    }
+
     // Check segment intersection. Operates on voxel A.
     // Returns <doesIntersect,towardsOutside,faceInd,dist>
     auto checkFaceDistSign=[&](int i, int j, int k)->std::tuple<double,int,bool> {
 
-        dist    = NAN;
-        minDist = DBL_MAX;
+        dist = NAN;
 
-        bool doesIntersect  = false;
+        bool doesIntersect  = (minDist != DBL_MAX);     // In a previous voxel
 
         // disp(MSG_DEBUG,"Checking faces");
         for (auto faceInd : grid[i][j][k]) {
@@ -98,6 +115,9 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
 
         int8_t val = maskAndBoundary(A[0],A[1],A[2]);
 
+        // Ends are already tested. The current voxel doesn't tell where they are.
+        if (computedBegAndEnd && (val != BOUNDARY)) return std::make_tuple(begIsInside,endIsInside,NAN,INT_MIN,false,NAN);
+
         if (val==OUTSIDE) {
 
             // Voxel is OUTSIDE
@@ -116,11 +136,8 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
 
             // Voxel is on the BOUNDARY
             // disp(MSG_DEBUG, "Boundary.");
-            if (!computedBegAndEnd) {
-                begIsInside = this->isPointInside(seg->beg);
-                endIsInside = this->isPointInside(seg->end);
-                computedBegAndEnd = true;
-            }
+            if (!computedBegAndEnd) checkEnds();
+            isNearMesh = true;
 
             auto [dist,faceId,towardOutside] = checkFaceDistSign(A[0],A[1],A[2]); 
             return std::make_tuple(begIsInside,endIsInside,dist,faceId,towardOutside,NAN);
@@ -130,10 +147,21 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
     };
 
     
+    auto getOutput=[&]()->std::tuple<bool,bool,double,int,bool,double> {
+        dist = (minDist==DBL_MAX) ? NAN : minDist;
+        double transition = NAN;
+        if (isSheet && isNearMesh) {
+            transition = findSheetTransition(seg, !begIsInside);
+            if (isnan(transition) && !begIsInside)               transition = dist;       // All segments that cross the mesh enter the sheet
+            if (isnan(transition) && (begIsInside!=endIsInside)) transition = seg->len;
+        }
+        return std::make_tuple(begIsInside,endIsInside,dist,intFaceInd,towardsOutside,transition);
+    };
 
     // Segment does not leave the voxel
     if ( (A[0]==B[0]) && (A[1]==B[1]) && (A[2]==B[2]) ) {
-        return isInside();
+        isInside();
+        return getOutput();
     }
 
 
@@ -151,6 +179,7 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
     vec3sub(dir,pt1,pt0);
     length = norm(dir);
     vec3scale(dir,1.0/length);
+    const double fullLength = length;
 
     // int voxCnt = 0;
     while (length>0.0) {
@@ -159,10 +188,11 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
 
         isInside();
 
-        if (!isnan(dist)) break;
-
         if (!rayTraceVoxel(A,pt0,dir,t)) 
             t = 0.0; // so t is not NAN
+
+        // Faces can be hit outside of the voxel. There can be closer ones in the next voxels.
+        if ((minDist != DBL_MAX) && (minDist*fullLength <= (fullLength-length+t)*seg->len)) break;
 
         if (t>length) break;
 
@@ -178,98 +208,70 @@ std::tuple<bool,bool,double,int,bool,double> NIBR::Surface::intersectSegment(con
     }
 
     // End of segment reached
+    return getOutput();
 
-    // Handle boundary transition cases in the case of 2D-interpreted surfaces
-    auto exitedBoundary = [&](double x)->bool {
-        float p[3];
-        p[0] = seg->beg[0] + dir[0] * x;
-        p[1] = seg->beg[1] + dir[1] * x;
-        p[2] = seg->beg[2] + dir[2] * x;
-        return !isPointInside(&p[0]);
+}
+
+double NIBR::Surface::findSheetTransition(const LineSegment* seg, bool toInside, double start)
+{
+    double distToMesh = 0;
+
+    auto isDone = [&](double t)->bool {
+        double p[3];
+        float  closestPoint[3];
+        int    faceInd;
+        for (int m = 0; m < 3; m++) p[m] = seg->beg[m] + double(seg->dir[m])*t;
+        distToMesh = signedDistToMesh(p,faceInd,closestPoint);
+        bool isInside = (distToMesh >= 0) && (distToMesh <= SURFTHICKNESS);
+        if (!isInside && !interpretAs2D) {                      // The surface can also have closed parts
+            float q[3] = {float(p[0]),float(p[1]),float(p[2])};
+            isInside = getClosedPart().isPointInside_basedOnWindingNumber(q);
+        }
+        distToMesh = std::fabs(distToMesh);
+        return isInside == toInside;
     };
 
-    if (interpretAs2D) {
+    if (isDone(start)) return start;
 
-        if (!isnan(dist)) {
-            // Segment went from outside to outside crossing the mesh towardsOutside
-            // This means it must have first entered somewhere along the way before intersecting the mesh
-            if (!begIsInside && !endIsInside && towardsOutside) {
-                bool foundPointOutOfBoundary = false;
-                for (double d = double(dist)-EPS7; d > 0; d -= EPS7) {
-                    if (exitedBoundary(d)) {
-                        boundaryTransitionDist  = d+EPS7; // is inside the boundary
-                        foundPointOutOfBoundary = true;
-                        break;
-                    }
-                }
-                if (!foundPointOutOfBoundary) {
-                    disp(MSG_WARN,"Expected point along the boundary was not found");
-                }
-                // disp(MSG_DEBUG,"boundaryTransitionDist towards outside: %.12f", boundaryTransitionDist);
+    // Side can only change on the mesh, or where the distance to it is SURFTHICKNESS. So it is safe to move until the closest one of these.
+    const double minStep = 0.05*SURFTHICKNESS;
+    double low = start;
+    while (low < seg->len) {
+        const double step = std::min(distToMesh, std::fabs(distToMesh-SURFTHICKNESS));
+        double       high = std::min(low + std::max(step,minStep), double(seg->len));
+        if (isDone(high)) {
+            while (high-low > EPS7) {
+                const double mid = 0.5*(low+high);
+                (isDone(mid) ? high : low) = mid;
             }
-        } else {
-
-            // Segment went from boundary to outside without crossing the mesh
-            if (begIsInside && !endIsInside) {
-                bool foundPointOutOfBoundary = false;
-                for (double d = EPS7; d <= length; d += EPS7) {
-                    if (exitedBoundary(d)) {
-                        boundaryTransitionDist = d; // is outside the boundary
-                        foundPointOutOfBoundary = true;
-                        break;
-                    }
-                }
-                if (!foundPointOutOfBoundary) {
-                    disp(MSG_WARN,"Expected point along the boundary was not found");
-                }
-                // disp(MSG_DEBUG,"boundaryTransitionDist towards outside: %.12f", boundaryTransitionDist);
-            }
-
-            // Segment went from outside to the boundary without crossing the mesh
-            if (!begIsInside && endIsInside) {
-                bool foundPointOutOfBoundary = false;
-                for (double d = double(length)-EPS7; d > 0; d -= EPS7) { // endIsInside = true, so we go back towards to the beg until p is outside. We then add EPS7, so the output is inside.
-                    if (exitedBoundary(d)) {
-                        boundaryTransitionDist = d + EPS7; // is inside the boundary
-                        foundPointOutOfBoundary = true;
-                        break;
-                    }
-                }
-                if (!foundPointOutOfBoundary) {
-                    disp(MSG_WARN,"Expected point along the boundary was not found");
-                }
-                // disp(MSG_DEBUG,"boundaryTransitionDist towards inside: %.12f", boundaryTransitionDist);
-            }
-
-            // If the segment leaves the boundary find the transition point
-            if (begIsInside && endIsInside) {
-                for (double d = EPS7; d <= SURFTHICKNESS; d += EPS7) {
-                    if (exitedBoundary(d)) {
-                        boundaryTransitionDist = d; // is outside the boundary
-                        break;
-                    }
-                }
-            }
-
-            // If the segment enters the boundary without crossing
-            // we will assume that segment never enters the boundary
-            // if (!begIsInside && !endIsInside) { ... }
-
+            return high;
         }
-
-
-
+        low = high;
     }
 
-    /*
-    if (begIsInside) {disp(MSG_DEBUG,"begIsInside: YES");} else {disp(MSG_DEBUG,"begIsInside: NO");} 
-    if (endIsInside) {disp(MSG_DEBUG,"endIsInside: YES");} else {disp(MSG_DEBUG,"endIsInside: NO");} 
-    disp(MSG_DEBUG,"dist:       %.12f", dist);
-    disp(MSG_DEBUG,"intFaceInd: %d",    intFaceInd);
-    if (towardsOutside) {disp(MSG_DEBUG,"towardsOutside: YES");} else {disp(MSG_DEBUG,"towardsOutside: NO");}
-    if (boundaryTransitionDist) {disp(MSG_DEBUG,"boundaryTransitionDist: YES");} else {disp(MSG_DEBUG,"boundaryTransitionDist: NO");}
-    */
+    return NAN;
+}
 
-    return std::make_tuple(begIsInside,endIsInside,dist,intFaceInd,towardsOutside,boundaryTransitionDist);
+double NIBR::Surface::findSideChange(const LineSegment* seg, bool toInside, bool isEndInside, double dist)
+{
+    float  beg[3];
+    double start = 0;
 
+    while (!std::isnan(dist)) {
+
+        const double crossing = start + dist;
+        const double next     = crossing + EPS3;
+        if (next >= seg->len) return (isEndInside == toInside) ? crossing : NAN;
+
+        for (int m = 0; m < 3; m++) beg[m] = seg->beg[m] + seg->dir[m]*next;
+        if (isPointInside(beg) == toInside) return crossing;
+
+        LineSegment rest = *seg;
+        rest.beg = beg;
+        rest.len = seg->len - next;
+        dist     = std::get<2>(intersectSegment(&rest));
+        start    = next;
+    }
+
+    return NAN;
 }

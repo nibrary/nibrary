@@ -160,6 +160,27 @@ TEST_CASE("tractogram2surfaceMapper counts each crossing once")
     CHECK(mapping[0].size() == 1);
 }
 
+TEST_CASE("tractogram2surfaceMapper keeps the first crossing of each streamline")
+{
+    // Each streamline crosses the same face straight, and then 30 more times with an angle
+    TempDir dir;
+    Tractogram lines;
+    for (int s = 0; s < 200; s++) {
+        Streamline line = {{0.8f,0.3f,1}, {0.8f,0.3f,-1}};
+        for (int n = 0; n < 30; n++) line.push_back({(n % 2) ? 0.9f : 0.6f, 0.3f, (n % 2) ? -0.2f : 0.2f});
+        lines.push_back(line);
+    }
+    REQUIRE(writeTractogram(dir / "t.tck", lines));
+    TractogramReader reader(dir / "t.tck");
+    Surface plane = makePlane(2);
+    std::vector<std::vector<streamline2faceMap>> mapping;
+    tractogram2surfaceMapper(&reader, &plane, mapping, true);
+    REQUIRE(mapping[0].size() == 200);
+    int notFirst = 0;
+    for (const auto& crossing : mapping[0]) notFirst += (std::fabs(crossing.angle - 90) > 0.01f);
+    CHECK(notFirst == 0);
+}
+
 TEST_CASE("surface index files")
 {
     TempDir dir;

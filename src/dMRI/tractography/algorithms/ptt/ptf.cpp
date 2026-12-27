@@ -2,11 +2,7 @@
 
 using namespace NIBR;
 
-// Single precision is enough for the probe, and it is faster
-static inline void fnormalize(float* v) {
-    const float s = 1.0f/std::sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
-    v[0] *= s; v[1] *= s; v[2] *= s;
-}
+using PTT_MATH::fnormalize;
 
 static RandomDoer& getThreadRandomDoer() {
     thread_local RandomDoer randomDoer;
@@ -112,20 +108,7 @@ float PTF::calcLocalDataSupport(float* _p, float* _dir) {
         float peak[3];
         (*TRACKER::params_ptt.img_peaks)(_p,peak);
 
-        // Only the direction of the peak is used, since its length depends on the thickness of the superficial white matter
-        // Peaks within thin gyri can be very short, but their directions are still correct
-        float peakSupport = 0.0f;
-        if (norm(peak) >= FLT_MIN) {
-            normalize(peak);
-            peakSupport = std::fabs(dot(peak,_dir));
-        }
-
-        double sharpened = peakSupport;
-        for (int i=0; i<5; i++) sharpened *= sharpened; // Faster than std::pow(peakSupport,32)
-
-        peakSupport = 10.0 * tracker->minDataSupport * sharpened;
-
-        return bias * peakSupport + (1.0f - bias) * fodSupport;
+        return PTT_MATH::addSuperpeak(fodSupport,bias,peak,_dir,tracker->minDataSupport);
 
     } else {
         return fodSupport;
@@ -169,33 +152,12 @@ float PTF::calcDataSupport() {
         likelihood = firstVal;
         
         for (int q=0; q<(tracker->probeQuality-1); q++) {
-            
-            
-            for (int i=0; i<3; i++) {
-                _p[i]  += PP[0]*_F[0][i] +  PP[1]*_F[1][i]  +  PP[2]*_F[2][i];
-                _T[i]   = PP[3]*_F[0][i] +  PP[4]*_F[1][i]  +  PP[5]*_F[2][i];
-            }
-            fnormalize(_T);
-            
-            if (q<(tracker->probeQuality-1)) {
-                
-                for (int i=0; i<3; i++) {
-                    _N2[i]  = PP[6]*_F[0][i] +  PP[7]*_F[1][i]  +  PP[8]*_F[2][i];
-                }
-                
-                cross(_N1,_N2,_T);
-                for (int i=0; i<3; i++) {
-                    _F[0][i] =  _T[i];
-                    _F[1][i] = _N1[i];
-                    _F[2][i] = _N2[i];
-                }
-                
-            }
-            
-            
+
+            PTT_MATH::moveProbe(_p,_F,PP);
+
             if (tracker->probeCount==1) {
                 
-                float val = calcLocalDataSupport(_p,_T);
+                float val = calcLocalDataSupport(_p,_F[0]);
                 
                 if ((TRACKER::params_ptt.checkWeakLinks==true) && (val < TRACKER::params_ptt.weakLinkThresh)) {
                     likelihood  = 0;
@@ -211,23 +173,15 @@ float PTF::calcDataSupport() {
                 
                 float totVal = 0;
                 
-                if (q==(tracker->probeQuality-1)) {
-                    for (int i=0; i<3; i++) {
-                        _N2[i]  = PP[6]*_F[0][i] +  PP[7]*_F[1][i]  +  PP[8]*_F[2][i];
-                    }
-                    cross(_N1,_N2,_T);
-                }
-                
-                
                 for (float c=0; c<tracker->probeCount; c++) {
                     
                     float pp[3];
                     
                     for (int i=0; i<3; i++) {
-                        pp[i] = _p[i] + _N1[i]*tracker->probeRadius*std::cos(c*angularSeparation) + _N2[i]*tracker->probeRadius*std::sin(c*angularSeparation);
+                        pp[i] = _p[i] + _F[1][i]*tracker->probeRadius*std::cos(c*angularSeparation) + _F[2][i]*tracker->probeRadius*std::sin(c*angularSeparation);
                     }
                     
-                    float val = calcLocalDataSupport(pp,_T);
+                    float val = calcLocalDataSupport(pp,_F[0]);
                     
                     if ((TRACKER::params_ptt.checkWeakLinks==true) && (val < TRACKER::params_ptt.weakLinkThresh)) {
                         likelihood    = 0;
@@ -260,11 +214,10 @@ float PTF::calcDataSupport() {
                 pn[i]  = _p[i] + PP[0]*_F[0][i] +  PP[1]*_F[1][i]  +  PP[2]*_F[2][i];
                 _T[i]  =         PP[3]*_F[0][i] +  PP[4]*_F[1][i]  +  PP[5]*_F[2][i];
                _N2[i]  =         PP[6]*_F[0][i] +  PP[7]*_F[1][i]  +  PP[8]*_F[2][i];
-                Tb[i]  = pn[i] - _p[i];
             }
             fnormalize(_T);
             cross(_N1,_N2,_T);
-            fnormalize(Tb);
+            PTT_MATH::linkDirection(Tb,_p,pn,_T);
             for (int i=0; i<3; i++) {
                 Te[i]  = -Tb[i];
             }
@@ -293,10 +246,9 @@ float PTF::calcDataSupport() {
                     for (int i=0; i<3; i++) {
                         pp[i]  =  _p[i] + _F[1][i]*tracker->probeRadius*std::cos(c*angularSeparation) + _F[2][i]*tracker->probeRadius*std::sin(c*angularSeparation);
                         ppn[i] =  pn[i] +   _N1[i]*tracker->probeRadius*std::cos(c*angularSeparation) + _N2[i]*tracker->probeRadius*std::sin(c*angularSeparation);
-                        Tb[i]  = ppn[i] -    pp[i];
                     }
                     
-                    fnormalize(Tb);
+                    PTT_MATH::linkDirection(Tb,pp,ppn,_T);
                     for (int i=0; i<3; i++) {
                         Te[i]  = -Tb[i];
                     }

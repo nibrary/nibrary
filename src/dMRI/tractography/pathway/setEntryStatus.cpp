@@ -7,10 +7,31 @@ bool NIBR::Pathway::setEntryStatus(NIBR::Walker* w, int ruleNo) {
     float crossLen  = 0.0f;
 
     switch (w->entry_status[ruleNo]) {
-        case notEnteredYet: {std::tie(isCrossing,crossLen) = isSegmentEntering(w->segment, ruleNo); w->entry_status[ruleNo] = isCrossing ? entered : notEnteredYet;   break;}
-        case entered:       {std::tie(isCrossing,crossLen) =  isSegmentExiting(w->segment, ruleNo); w->entry_status[ruleNo] = isCrossing ? exited  : notExitedYet;    break;}
-        case exited:        {std::tie(isCrossing,crossLen) = isSegmentEntering(w->segment, ruleNo); w->entry_status[ruleNo] = isCrossing ? entered : exited;          break;}
-        case notExitedYet:  {std::tie(isCrossing,crossLen) =  isSegmentExiting(w->segment, ruleNo); w->entry_status[ruleNo] = isCrossing ? exited  : notExitedYet;    break;}
+        case notEnteredYet: {std::tie(isCrossing,crossLen) = isSegmentEntering(w->segment, ruleNo, &w->lastPoint[ruleNo]); w->entry_status[ruleNo] = isCrossing ? entered : notEnteredYet;   break;}
+        case entered:       {std::tie(isCrossing,crossLen) =  isSegmentExiting(w->segment, ruleNo, &w->lastPoint[ruleNo]); w->entry_status[ruleNo] = isCrossing ? exited  : notExitedYet;    break;}
+        case exited:        {std::tie(isCrossing,crossLen) = isSegmentEntering(w->segment, ruleNo, &w->lastPoint[ruleNo]); w->entry_status[ruleNo] = isCrossing ? entered : exited;          break;}
+        case notExitedYet:  {std::tie(isCrossing,crossLen) =  isSegmentExiting(w->segment, ruleNo, &w->lastPoint[ruleNo]); w->entry_status[ruleNo] = isCrossing ? exited  : notExitedYet;    break;}
+    }
+
+    // Sheets are thin, so a segment that enters usually exits too. Rules about the exit need to know that.
+    const bool isSheet = (srcType[ruleNo] == surf_src) && surf[ruleNo]->hasSheet();
+
+    if (isSheet && isCrossing && (w->entry_status[ruleNo] == entered)) {
+        switch (prules[ruleNo].type) {
+            case req_exit:
+            case discard_if_exits:
+            case stop_before_exit:
+            case stop_at_exit:
+            case stop_after_exit: {
+                const double exitLen = surf[ruleNo]->findSheetTransition(&w->segment, false, (crossLen > 0) ? crossLen + EPS6 : 0);
+                if (!isnan(exitLen)) {
+                    crossLen                = std::min(float(exitLen), w->segment.len);
+                    w->entry_status[ruleNo] = exited;
+                }
+                break;
+            }
+            default: break;
+        }
     }
 
     if (VERBOSE()==VERBOSE_DEBUG) {
@@ -45,6 +66,13 @@ bool NIBR::Pathway::setEntryStatus(NIBR::Walker* w, int ruleNo) {
             checkSeg.beg[i] = w->segment.beg[i];
             checkSeg.dir[i] = w->segment.dir[i];
             checkSeg.end[i] = checkSeg.beg[i] + checkSeg.dir[i] * checkSeg.len;    
+        }
+
+        if (isSheet) {
+            const bool isInside = isPointInsideRule(checkSeg.end, ruleNo);  // The segment can have both the entry and the exit
+            delete[] checkSeg.beg;
+            delete[] checkSeg.end;
+            return isInside != testType;
         }
 
         auto [isCrossing, atLength] = testType ? isSegmentExiting(checkSeg, ruleNo) : isSegmentEntering(checkSeg, ruleNo);
@@ -127,7 +155,15 @@ bool NIBR::Pathway::setEntryStatus(NIBR::Walker* w, int ruleNo) {
 
         }
 
-        if (w->segStopLength >= w->segment.len) w->segStopLength = w->segment.len - EPS3;
+        if (w->segStopLength >= w->segment.len) {
+            // There is no room to move forward, e.g. when streamlines from tracking are filtered with the same rules.
+            // The end is used if it is on the correct side, and not exactly on the edge.
+            if ((w->segment.len - crossLen > EPS4) && (isPointInsideRule(w->segment.end, ruleNo) == (prules[ruleNo].type==stop_after_entry))) {
+                w->segStopLength = w->segment.len;
+                return true;
+            }
+            w->segStopLength = w->segment.len - EPS3;
+        }
 
         if ((prules[ruleNo].type==stop_after_exit) && (!isExiting())) {
             disp(MSG_DEBUG,"  Can't stop streamline: shorter segment is not outside");

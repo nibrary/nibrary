@@ -4,6 +4,7 @@
 #include "../../tracker/tracker.h"
 #include "math/core.h"
 #include "algorithm_ptt.h"
+#include "ptt_math.h"
 #include <cmath>
 #include <random>
 #include <cfloat>
@@ -93,67 +94,19 @@ private:
 
 
 inline void PTF::prepPropagator(float t) {
-    
-    if ( (std::fabs(k1_cand)<EPS4) && (std::fabs(k2_cand)<EPS4) ) {
-        
-        PP[0] = t;
-        PP[1] = 0;
-        PP[2] = 0;
-        PP[3] = 1;
-        PP[4] = 0;
-        PP[5] = 0;
-        PP[6] = 0;
-        PP[7] = 0;
-        PP[8] = 1;
-        
-    } else {
-        
-        if (std::fabs(k1_cand)<EPS4) k1_cand = EPS4;
-        if (std::fabs(k2_cand)<EPS4) k2_cand = EPS4;
-
-        float k     = std::sqrt(k1_cand*k1_cand+k2_cand*k2_cand);
-        float sinkt = std::sin(k*t);
-        float coskt = std::cos(k*t);
-        float kk    = 1/(k*k);
-        
-        PP[0] = sinkt/k;
-        PP[1] = k1_cand*(1-coskt)*kk;
-        PP[2] = k2_cand*(1-coskt)*kk;
-        PP[3] = coskt;
-        PP[4] = k1_cand*sinkt/k;
-        PP[5] = k2_cand*sinkt/k;
-        PP[6] = -PP[5];
-        PP[7] = k1_cand*k2_cand*(coskt-1)*kk;
-        PP[8] = (k1_cand*k1_cand+k2_cand*k2_cand*coskt)*kk;
-    }
-    
+    PTT_MATH::prepPropagator(PP,k1_cand,k2_cand,t);
 }
 
 inline void PTF::walk() {
-    
+
     prepPropagator(tracker->stepSize);
     k1 = k1_cand;
     k2 = k2_cand;
-    
-    float T[3];
-    
-    for (int i=0; i<3; i++) {
-        p[i]   += PP[0]*F[0][i] +  PP[1]*F[1][i]  +  PP[2]*F[2][i];
-        T[i]    = PP[3]*F[0][i] +  PP[4]*F[1][i]  +  PP[5]*F[2][i];
-        F[2][i] = PP[6]*F[0][i] +  PP[7]*F[1][i]  +  PP[8]*F[2][i];
-    }
 
-    normalize(T);
-    cross(F[1],F[2],T);
-    normalize(F[1]);
-    cross(F[2],T,F[1]);
-    
-    F[0][0]=T[0];
-    F[0][1]=T[1];
-    F[0][2]=T[2];
-    
+    PTT_MATH::moveFrame(p,F,PP);
+
     likelihood 	= 0.0;
-    
+
 }
 
 inline void PTF::refreshParams() {

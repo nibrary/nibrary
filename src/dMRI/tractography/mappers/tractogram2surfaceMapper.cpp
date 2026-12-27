@@ -6,7 +6,7 @@
 using namespace NIBR;
 
 // mapping contains streamline2faceMaps for each face of the input surface
-// if mapOnce is true, then a face will not have two instances from the same streamline
+// if mapOnce is true, then a face will not have two instances from the same streamline, and the first crossing is kept
 void NIBR::tractogram2surfaceMapper(NIBR::TractogramReader* tractogram, NIBR::Surface* surf, std::vector<std::vector<NIBR::streamline2faceMap>>& mapping, bool mapOnce)
 {
 
@@ -164,7 +164,7 @@ void NIBR::tractogram2surfaceMapper(NIBR::TractogramReader* tractogram, NIBR::Su
         
         if (mapOnce) {
             if (!map2surf[0][f].empty()) {
-                std::sort(map2surf[0][f].begin(), map2surf[0][f].end(),[](streamline2faceMap s1,streamline2faceMap s2){return (s1.index  < s2.index) ? 1 : 0;});
+                std::stable_sort(map2surf[0][f].begin(), map2surf[0][f].end(),[](streamline2faceMap s1,streamline2faceMap s2){return (s1.index  < s2.index) ? 1 : 0;});
                 auto it = std::unique (map2surf[0][f].begin(), map2surf[0][f].end(),[](streamline2faceMap s1,streamline2faceMap s2){return (s1.index == s2.index) ? 1 : 0;});
                 map2surf[0][f].erase(it, map2surf[0][f].end());
             }
@@ -176,4 +176,46 @@ void NIBR::tractogram2surfaceMapper(NIBR::TractogramReader* tractogram, NIBR::Su
 
     mapping = map2surf[0];
 
+}
+
+std::vector<std::vector<float>> NIBR::getFaceFeature(NIBR::Surface* surf, const std::vector<std::vector<NIBR::streamline2faceMap>>& mapping, const std::string& feature)
+{
+    if (feature == "contactDirection") {
+
+        std::vector<std::vector<float>> out(3, std::vector<float>(surf->nf, 0));
+        float maxDirMag = 0;
+        surf->calcAreasOfFaces();
+
+        for (int n = 0; n < surf->nf; n++) {
+            float dir[3] = {0,0,0};
+            for (const auto& crossing : mapping[n])
+                for (int m = 0; m < 3; m++) dir[m] += std::fabs(crossing.dir[m]);
+            for (int m = 0; m < 3; m++) dir[m] /= surf->areasOfFaces[n];
+
+            if (!mapping[n].empty()) maxDirMag = std::max(maxDirMag, float(norm(dir)));
+            for (int m = 0; m < 3; m++) out[m][n] = dir[m];
+        }
+
+        if (maxDirMag > 0)
+            for (auto& component : out)
+                for (auto& value : component) value /= maxDirMag;
+
+        return out;
+    }
+
+    if ((feature != "streamlineCount") && (feature != "streamlineDensity") && (feature != "contactAngle")) return {};
+
+    std::vector<float> out(surf->nf, 0);
+    if (feature == "streamlineDensity") surf->calcAreasOfFaces();
+
+    for (int n = 0; n < surf->nf; n++) {
+        const float count = mapping[n].size();
+        if (feature == "contactAngle") {
+            for (const auto& crossing : mapping[n]) out[n] += crossing.angle;
+            if (count > 0) out[n] /= count;
+        } else {
+            out[n] = (feature == "streamlineCount") ? count : (count / surf->areasOfFaces[n]);
+        }
+    }
+    return {out};
 }

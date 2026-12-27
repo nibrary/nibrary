@@ -20,6 +20,7 @@ public:
     void        numberOfThreads(int n);
     void        runTimeLimit(int t);
     void        idleTimeLimit(int t);
+    bool        useCuda(bool q);            // Streamlines are propagated on the GPU. Returns false if nibrary was built without CUDA.
 
     // Seeding options
     void        seed_clear();   // All seed options are deleted
@@ -45,6 +46,7 @@ public:
     bool        pathway_maxLength(double len);
     bool        pathway_stopAtMax(bool q);
     bool        pathway_oneSided (bool q);
+    bool        pathway_fastInsideTest(bool q);     // See Surface::useFastInsideTest. Default is false. Must be set before harp.
     bool        pathway_skipSeed (bool q);
     bool        pathway_inOrder  (bool q);
     // bool        pathway_noEdgeSeed(bool q);

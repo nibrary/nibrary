@@ -4,10 +4,7 @@ using namespace NIBR;
 
 SeederOutputState SeedSphere::getSeed(float* p,int t) {
 
-    SeederOutputState state = checkSeedingLimits();
-
-    if (state!=SEED_OK)
-        return state;
+    if (takeSeed() < 0) return SEED_REACHED_MAX_COUNT;
 
     // Points are always generated within the sphere.
     // They are never placed exactly on the sphere surface.
@@ -15,7 +12,6 @@ SeederOutputState SeedSphere::getSeed(float* p,int t) {
     p[0] += seed_center[0];
     p[1] += seed_center[1];
     p[2] += seed_center[2];
-    curSeed++;
 
     return SEED_OK;
 

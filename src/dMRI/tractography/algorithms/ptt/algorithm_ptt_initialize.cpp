@@ -50,10 +50,11 @@ Propagation_Decision TrackWith_PTT::initialize() {
 		dataSupport = std::pow(initial_curve->likelihood,dataSupportExponent);
 
 		// Skip rejection sampling for initialization
-		if (dataSupport < modMinDataSupport) {
+		if ((initial_curve->likelihood == 0) || (dataSupport < modMinDataSupport)) {
 			failed = true;
 		} else {
 			// curve is selected, and next it will be propagated-first value can be reset here
+			curve->copy(initial_curve);
 			curve->resetFirstVal();
 		}
 

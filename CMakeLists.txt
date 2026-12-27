@@ -178,10 +178,12 @@ if (ENABLE_AUTOENCODER)
 endif()
 
 IF(ENABLE_CUDA)
-    add_library(CUDA_OBJS OBJECT ${CUDA_SRCS})
-    set(libNibrary "${libNibrary}CUDA_${CMAKE_CUDA_COMPILER_VERSION}")
     add_compile_definitions(HAVE_CUDA)
-    target_link_libraries(${libNibrary} CUDA_OBJS)
+    add_library(CUDA_OBJS OBJECT ${CUDA_SRCS})
+    target_compile_options(CUDA_OBJS PRIVATE -expt-relaxed-constexpr)  # For using math/core.h on the GPU
+    set_property(TARGET CUDA_OBJS PROPERTY POSITION_INDEPENDENT_CODE ON)
+    target_sources(${libNibrary} PRIVATE $<TARGET_OBJECTS:CUDA_OBJS>)
+    target_link_libraries(${libNibrary} PUBLIC CUDA::cudart_static)
 ENDIF(ENABLE_CUDA)
 
 if ((CMAKE_CXX_COMPILER_ID MATCHES "GNU") OR (CMAKE_CXX_COMPILER_ID MATCHES "Clang") )

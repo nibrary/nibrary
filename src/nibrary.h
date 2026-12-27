@@ -3,6 +3,7 @@
 // base
 #include "base/nibr.h"
 #include "base/config.h"
+#include "base/encoding.h"
 #include "base/stringOperations.h"
 #include "base/vectorOperations.h"
 
@@ -51,6 +52,8 @@
 #include "dMRI/tractography/pathway/harpSegmentation.h"
 #include "dMRI/tractography/pathway/pathway.h"
 #include "dMRI/tractography/pathway/parseRule.h"
+
+#include "dMRI/tractography/report/tractogramReport.h"
 
 #include "dMRI/tractography/seed/seed.h"
 

@@ -11,10 +11,7 @@ SeederOutputState SeedSurface::getSeed(float* p, int t) {
 
 SeederOutputState SeedSurface::getSeed(float* p, float* dir, int t) {
 
-    SeederOutputState state = checkSeedingLimits();
-
-    if (state!=SEED_OK)
-        return state;
+    if (takeSeed() < 0) return SEED_REACHED_MAX_COUNT;
 
     auto V = seed_surf->vertices;
     auto F = seed_surf->faces;
@@ -41,33 +38,15 @@ SeederOutputState SeedSurface::getSeed(float* p, float* dir, int t) {
 
             doRandomThings[t].getARandomPointWithinTriangle(p, a, b, c);
 
-            // We will assume that the surface normals are pointing outwards.
-            // So the generated points will be on side of the mesh opposite to where the normal is pointing
-            // We will make sure that the points are not exactly on the mesh, i.e. dist != 0.0f,
-            // but within surface border, i.e. (0.0 SURFTHICKNESS]
+            // Normals point outwards, and open surfaces are sheets on the inner side of the mesh, see SURFTHICKNESS.
+            // Move the point to the middle of the sheet.
             vec3sub(T,a,p);
             double dist = dot(Nf[f],T);
+            for (int m = 0; m < 3; m++) p[m] -= (0.5*SURFTHICKNESS - dist) * Nf[f][m];
 
-            // Try and project the point inside if needed
-            if (dist < 0.0f) {
-                disp(MSG_DEBUG,"Fixed negative dist while seeding");
-                p[0] -= (dist - 0.2 * SURFTHICKNESS) * Nf[f][0];
-                p[1] -= (dist - 0.2 * SURFTHICKNESS) * Nf[f][1];
-                p[2] -= (dist - 0.2 * SURFTHICKNESS) * Nf[f][2];
-                vec3sub(T,a,p);
-                dist = dot(Nf[f],T);
-            }
-
-            if (dist == 0.0f) {
-                disp(MSG_DEBUG,"Fixed zero dist while seeding");
-                p[0] -= 0.2 * SURFTHICKNESS * Nf[f][0];
-                p[1] -= 0.2 * SURFTHICKNESS * Nf[f][1];
-                p[2] -= 0.2 * SURFTHICKNESS * Nf[f][2];
-                vec3sub(T,a,p);
-                dist = dot(Nf[f],T);
-            }
-
-            // Make sure that the point is within border.
+            // Make sure that the point is within the sheet, since coordinates have limited precision
+            vec3sub(T,a,p);
+            dist = dot(Nf[f],T);
             if ((dist < (0.1*SURFTHICKNESS) ) || (dist > (0.9*SURFTHICKNESS) ))
                 continue;
 
@@ -90,8 +69,6 @@ SeederOutputState SeedSurface::getSeed(float* p, float* dir, int t) {
 
 
     }
-
-    curSeed++;
 
     return SEED_OK;
 

@@ -35,7 +35,7 @@ TEST_CASE("tractograms are the same after they are written and read")
         REQUIRE(write(fname, tractogram));
         for (bool preload : {false, true}) {
             INFO("extension: ", ext, ", preload: ", preload);
-            checkSameStreamlines(readAll(fname, preload), tractogram, (ext == ".trx") ? 5e-3f : 1e-3f); // trx files have 16 bit numbers
+            checkSameStreamlines(readAll(fname, preload), tractogram, 1e-3f);
         }
     }
 }
@@ -74,7 +74,7 @@ TEST_CASE("streamlines can be read one by one, and the reader can be reset")
                     CHECK(index == n);
                     read.push_back(streamline);
                 }
-                checkSameStreamlines(read, tractogram, (ext == ".trx") ? 5e-3f : 1e-3f);
+                checkSameStreamlines(read, tractogram, 1e-3f);
                 CHECK_FALSE(std::get<0>(reader.getNextStreamline()));
                 reader.reset();
             }
@@ -216,6 +216,23 @@ TEST_CASE("fields with integers in vtk files")
     CHECK(reinterpret_cast<int**>(id.data)[2][0] == 9);
     clearField(id, withFields);
     for (auto& f : fields) clearField(f, reader);
+}
+
+TEST_CASE("precision of trx files")
+{
+    TempDir dir;
+    const Tractogram tractogram = {makeLine({-120.12345f, 70.54321f, 99.98765f}, {-80.4321f, 64.03125f, 127.0123f}, 50)};
+
+    // Points are exact by default, so that streamlines still end in the same regions
+    REQUIRE(writeTractogram(dir / "default.trx", tractogram));
+    checkSameStreamlines(readAll(dir / "default.trx", true), tractogram, 0);
+
+    TractogramWriter writer(dir / "half.trx");
+    writer.setTRXDtype("float16");
+    REQUIRE(writer.open());
+    REQUIRE(writer.writeBatch(tractogram));
+    REQUIRE(writer.close());
+    checkSameStreamlines(readAll(dir / "half.trx", true), tractogram, 0.04f);
 }
 
 TEST_CASE("fields with integers in trx files")

@@ -15,6 +15,8 @@ bool NIBR::Pathway::verify() {
     order_of_side_A_prules.clear();
     order_of_side_B_prules.clear();
 
+    for (Surface* s : surf) if (s != NULL) s->useFastInsideTest(fastInsideTest);
+
     bool isSided = false; 
 
     // In seededProcess

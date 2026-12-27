@@ -640,16 +640,18 @@ std::tuple<bool,PathwayRule,std::vector<PathwayRule>> NIBR::parseHarpInput(std::
         return failed;
     }
 
+    std::map<std::set<R>, PathwayRule> made;                    // Rules with the same regions share the same source
+
     auto makeRule = [&](Pathway_Type type, const std::set<R>& regions) {
-        PathwayRule rule;
+        PathwayRule& rule = made[regions];
         rule.type = type;
+        if (rule.src != undef_src) return rule;
         if (isSurface) {
             rule.src                      = surf_src;
             rule.surfaceSource            = harp_fname;
             rule.surfaceUseDim            = surf_useDim_3D;
             rule.surfaceDiscretizationRes = 1;
             rule.surfSrc                  = new Surface();      // Deleted by the pathway
-            for (R r : regions) *rule.surfSrc = surfMerge(*rule.surfSrc, surfaces[r]);
         } else {
             rule.src             = img_mask_src;
             rule.imageMaskSource = harp_fname;
@@ -667,7 +669,7 @@ std::tuple<bool,PathwayRule,std::vector<PathwayRule>> NIBR::parseHarpInput(std::
 
     auto addBothSides = [&](Pathway_Type type, const std::set<R>& regions) {
         if (regions.empty()) return;
-        PathwayRule rule = makeRule(type, regions);             // Sides share the same source
+        PathwayRule rule = makeRule(type, regions);
         for (Tracking_Side side : {side_A, side_B}) {
             rule.side = side;
             rules.push_back(rule);
@@ -681,5 +683,19 @@ std::tuple<bool,PathwayRule,std::vector<PathwayRule>> NIBR::parseHarpInput(std::
     addBothSides(stop_after_entry,  stops);
     addBothSides(stop_before_exit,  select(isIn(stopBeforeExit)));
 
-    return std::make_tuple(true, makeRule(seed, seeds), rules);
+    const PathwayRule seedRule = makeRule(seed, seeds);
+
+    // Merging the regions and preparing the search trees are slow, so this is done in parallel
+    if (isSurface) {
+        std::vector<const std::set<R>*> sources;
+        for (const auto& m : made) sources.push_back(&m.first);
+        MT::MTRUN(sources.size(), [&](const MT::TASK& task) {
+            Surface* surf = made.at(*sources[task.no]).surfSrc;
+            for (R r : *sources[task.no]) *surf = surfMerge(*surf, surfaces.at(r));
+            surf->openOrClosed = CLOSED;                        // All the parts are closed, see readHarpSurface
+            surf->prepIglAABBTree();
+        });
+    }
+
+    return std::make_tuple(true, seedRule, rules);
 }

@@ -6,6 +6,7 @@
 #include "pathway/parseRule.h"
 #include "tracker/tracker.h"
 #include "tracker/trackerThread.h"
+#include "algorithms/ptt/pttCuda.cuh"
 #include <atomic>
 #include <climits>
 #include <cstdint>
@@ -50,6 +51,22 @@ Trekker::~Trekker()
 void Trekker::numberOfThreads(int n)      {TRACKER::nThreads      = (n>0)  ? n : 1;}
 void Trekker::runTimeLimit(int t)         {TRACKER::runTimeLimit  = (t>=0) ? t : 0;}
 void Trekker::idleTimeLimit(int t)        {TRACKER::idleTimeLimit = (t>=0) ? t : 0;}
+
+bool Trekker::useCuda(bool q) {
+#ifndef HAVE_CUDA
+    if (q) {
+        disp(MSG_ERROR, "CUDA can't be used, because nibrary was built without it");
+        return false;
+    }
+#else
+    if (q && !PTT_CUDA::isAvailable()) {
+        disp(MSG_ERROR, "CUDA can't be used, because there is no NVIDIA GPU that works with it");
+        return false;
+    }
+#endif
+    TRACKER::useCuda = q;
+    return true;
+}
 
 // Seeding options
 void Trekker::seed_clear()  {TRACKER::seed.clear();}
@@ -124,6 +141,7 @@ bool Trekker::pathway_minLength(double len)                 {return TRACKER::pw.
 bool Trekker::pathway_maxLength(double len)                 {return TRACKER::pw.setMaxLength(len);}
 bool Trekker::pathway_stopAtMax(bool q)                     {return TRACKER::pw.stopAtMax(q);}
 bool Trekker::pathway_oneSided (bool q)                     {return TRACKER::pw.oneSided(q);}
+bool Trekker::pathway_fastInsideTest(bool q)                {return TRACKER::pw.useFastInsideTest(q);}
 bool Trekker::pathway_inOrder  (bool q)                     {return TRACKER::pw.inOrder(q);}
 bool Trekker::pathway_skipSeed (bool q)                     {return TRACKER::pw.skipSeed(q);}
 // bool Trekker::pathway_noEdgeSeed (bool q)                   {return TRACKER::pw.noEdgeSeed(q);}
@@ -135,7 +153,7 @@ bool Trekker::harp(std::string harp_fname, std::string classesToKeep) {
 
     if (harp_fname.empty()) return true;
 
-    return TRACKER::harp.setClassesToKeep(classesToKeep) && TRACKER::harp.init(harp_fname);
+    return TRACKER::harp.setClassesToKeep(classesToKeep) && TRACKER::harp.init(harp_fname, TRACKER::pw.fastInsideTest);
 
 }
 
@@ -784,7 +802,23 @@ bool Trekker::run(void* writer) {
 
     if (TRACKER::harp.isReady()) disp(MSG_INFO, "HARP keeps these streamlines: %s", TRACKER::harp.getClassesToKeep().c_str());
     
+    // Prepare the GPU
+#ifdef HAVE_CUDA
+    std::unique_ptr<PTT_CUDA> gpu;
+    if (TRACKER::useCuda) {
+        const SeedingMode mode          = TRACKER::seed.getMode();
+        const bool        hasDirections = (mode == SEED_LIST_WITH_DIRECTIONS) || (mode == SEED_SURFACE_MASK_WITH_DIRECTIONS) || (mode == SEED_SURFACE_RS_WITH_DIRECTIONS);
+        gpu = std::make_unique<PTT_CUDA>();
+        // Fewer slots are better when there are not many streamlines, since those that are not needed at the end are discarded
+        if (!gpu->init(TRACKER::params_ptt, int(std::clamp(TRACKER::seed.getCount()/8, 1000L, 30000L)), hasDirections)) {
+            disp(MSG_ERROR, "Initialization of CUDA failed");
+            return false;
+        }
+    }
+#endif
+
     // Run
+    std::atomic<bool> isSuccessful{true};
     auto runTrekker = [&](const NIBR::MT::TASK& task)->bool {
         TrackingThread tracker(task.no,task.threadId);
         return tracker.track(static_cast<TractogramWriter*>(writer));
@@ -794,6 +828,13 @@ bool Trekker::run(void* writer) {
     // Print progress
     std::atomic<bool> trackingFinished{false};
     std::thread coreThread([&]() {
+#ifdef HAVE_CUDA
+        if (gpu != nullptr) {
+            isSuccessful     = TRACKER::trackWithCuda(*gpu, static_cast<TractogramWriter*>(writer));
+            trackingFinished = true;
+            return;
+        }
+#endif
         NIBR::MT::MTRUN(TRACKER::seed.getMaxTrackerCount(), TRACKER::nThreads, runTrekker, TRACKER::seed.getCount()); // Seeder is prepared for nThreads
         trackingFinished = true;
     });
@@ -908,6 +949,6 @@ bool Trekker::run(void* writer) {
 
     coreThread.join();
 
-    return true;
+    return isSuccessful;
     
 }

@@ -36,6 +36,7 @@ NIBR::Walker *NIBR::Pathway::tieFirstEnd(NIBR::Walker *w)
 		lastPoint[0]  = w->segment.beg[0] + w->segment.dir[0] * w->segStopLength;
 		lastPoint[1]  = w->segment.beg[1] + w->segment.dir[1] * w->segStopLength;
 		lastPoint[2]  = w->segment.beg[2] + w->segment.dir[2] * w->segStopLength;
+		std::copy(lastPoint, lastPoint+3, w->firstEnd);
 	}
 
 	if (tieDiscardRules(lastPoint,w)->action == DISCARD) {return w; }

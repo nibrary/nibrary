@@ -425,13 +425,13 @@ bool NIBR::wmSurf2wmLabel(
 
         auto isSmall = [&](std::size_t count)->bool {return (count < largest) && (count < minSize);};
 
-        int     pieces  = 0;
-        int     small   = 0;
-        int64_t removed = 0;
+        int     pieces     = 0;
+        int     smallCount = 0;
+        int64_t removed    = 0;
 
         for (std::size_t c = 1; c < counts.size(); c++) {
             if (isSmall(counts[c])) {
-                small++;
+                smallCount++;
                 removed += counts[c];
             } else {
                 pieces++;
@@ -442,7 +442,7 @@ bool NIBR::wmSurf2wmLabel(
             deep.data[n] = (deep.data[n] && !isSmall(counts[labels.data[n]])) || layer.data[n];
         }
 
-        if (small  > 0) disp(MSG_INFO,"Deep WM has %d small pieces (%d voxels) that are separate. They are labelled as superficial WM.", small, int(removed));
+        if (smallCount > 0) disp(MSG_INFO,"Deep WM has %d small pieces (%d voxels) that are separate. They are labelled as superficial WM.", smallCount, int(removed));
         if (pieces > 1) disp(MSG_INFO,"Deep WM has %d large pieces. They are connected with thin bridges.", pieces);
     }
 

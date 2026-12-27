@@ -22,7 +22,7 @@ NIBR::WalkerAction NIBR::Pathway::checkWalker(NIBR::Walker *w, int b, int e)
 			vec3sub(w->segment.dir,w->segment.end,w->segment.beg);
 			w->segment.len   = norm(w->segment.dir);
 			w->segStopLength = w->segment.len;
-			normalize(w->segment.dir);
+			if (w->segment.len > 0) normalize(w->segment.dir);   // Repeated points have no direction, so it stays 0
 			isSegmentReady = true;
 		}
 	};
@@ -77,6 +77,8 @@ NIBR::WalkerAction NIBR::Pathway::checkWalker(NIBR::Walker *w, int b, int e)
 		// Therefore, no further check is necessary. If prules[n].side != w->side, code never comes until here.
 		if (   (prules[n].type == discard_if_enters) || 
 		     ( (prules[n].type == discard_if_exits ) && (w->entry_status[n]==exited) ) ) {
+
+				if (setOtherSide(w,n)) continue;
 
 				w->action 			= DISCARD;
 				w->discardingReason = DISCARD_REGION_REACHED;
@@ -267,7 +269,7 @@ NIBR::WalkerAction NIBR::Pathway::checkWalker(NIBR::Walker *w, int b, int e)
 	// we check if segment needs to be truncated earlier due to stop atMaxLength.
 	if (w->action == STOP) {
 		
-		float toShortenDueLengthLim  = trackLengthCheck - (maxLength-EPS4); // in mm
+		float toShortenDueLengthLim  = w->trackedLength + w->segment.len - (maxLength-EPS4); // in mm
 		float toShortenDueStopRegion = w->segment.len - w->segStopLength; 	// in mm
 
 		float toShorten = 0.0f;
@@ -282,7 +284,7 @@ NIBR::WalkerAction NIBR::Pathway::checkWalker(NIBR::Walker *w, int b, int e)
 
 		if (truncateSegment(toShorten,trackLengthCheck) == DISCARD) {return DISCARD;}
 
-		trackLengthCheck -= toShorten;
+		trackLengthCheck = w->trackedLength + w->segStopLength;
 		
 	} else {
 

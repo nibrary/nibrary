@@ -14,14 +14,14 @@ static bool connects(const std::array<HarpRegion, 2>& ends, HarpRegion a, HarpRe
 template<typename T>
 static bool contains(const std::vector<T>& list, const T& item) {return std::find(list.begin(), list.end(), item) != list.end();}
 
-bool Harp::init(const std::string& fname)
+bool Harp::init(const std::string& fname, bool fastInsideTest)
 {
     const std::string classes = classesToKeep;
     clear();
     setClassesToKeep(classes);
 
     const HarpDictionary& dictionary = getHarpDictionary();
-    if (!dictionary.isValid() || !segmentation.read(fname)) return false;
+    if (!dictionary.isValid() || !segmentation.read(fname, fastInsideTest)) return false;
 
     std::vector<HarpRegion> candidates = dictionary.endPriority;
     for (const auto& r : dictionary.regions) {

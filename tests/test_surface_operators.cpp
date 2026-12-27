@@ -102,6 +102,35 @@ TEST_CASE("surfGlueBoundaries makes a closed surface")
     CHECK(areaOf(glued) == Approx(28).epsilon(0.02));
 }
 
+TEST_CASE("surfGlueBoundaries makes a short bridge when the vertices are not evenly spaced")
+{
+    // Boundaries of two cones, where one has most of its vertices on one side
+    auto makeCone = [](const std::vector<float>& angles, float z, float tip) {
+        std::vector<std::vector<float>> vertices = {{0,0,tip}};
+        std::vector<std::vector<int>>   faces;
+        const int n = angles.size();
+        for (int i = 0; i < n; i++) {
+            vertices.push_back({10*std::cos(angles[i]), 10*std::sin(angles[i]), z});
+            if (tip > z) faces.push_back({0, 1+i, 1+(i+1)%n});
+            else         faces.push_back({0, 1+(i+1)%n, 1+i});
+        }
+        return Surface(vertices, faces);
+    };
+    std::vector<float> even, uneven;
+    for (int i = 0; i < 60; i++) even.push_back(i*2*M_PI/60);
+    for (int i = 0; i < 80; i++) uneven.push_back((i < 60) ? i*M_PI/60 : M_PI + (i-60)*M_PI/20);
+
+    Surface top = makeCone(even, 0.5, 5), bottom = makeCone(uneven, 0, -5);
+    Surface glued = surfGlueBoundaries(top, bottom);
+    CHECK(glued.nv == top.nv + bottom.nv);
+    CHECK(glued.nf == top.nf + bottom.nf + 140);
+    CHECK(surfCalcAreasOfHoles(glued).empty());
+    double longest = 0;
+    for (int n = top.nf + bottom.nf; n < glued.nf; n++)
+        for (int i = 0; i < 3; i++) longest = std::max(longest, double(dist(glued.vertices[glued.faces[n][i]], glued.vertices[glued.faces[n][(i+1)%3]])));
+    CHECK(longest < 2.5);
+}
+
 // Number of edges that are used in the same direction by two faces, which means that the faces have different sides outside
 static int wrongEdges(const Surface& s)
 {

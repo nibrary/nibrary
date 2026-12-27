@@ -8,10 +8,13 @@
 #include "math/core.h"
 #include "math/triangle.h"
 #include <algorithm>
+#include <array>
+#include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <unordered_map>
 #include <unordered_set>
+#include <set>
 #include <stack>
 #include <tuple>
 #include <queue>
@@ -652,282 +655,84 @@ Surface NIBR::surfGlueBoundaries(const Surface& inp1, const Surface& inp2)
 
     }
 
-    
-
-    auto addNewBoundaryVertices = [](Surface& surf, std::vector<int>& boundary, size_t targetSize)->bool {
-
-        // Add new vertices and faces on the longest edges first
-        int missingVertCnt = targetSize - boundary.size();
-
-        // disp(MSG_DEBUG, "Inserting %d new vertices", missingVertCnt);
-
-        // Allocate memory for new vertex list, and copy the previous vertices
-        int     newNv       = surf.nv + missingVertCnt; // increased vertices
-        float** newVertices = new float*[newNv];
-        for (int n = 0; n < newNv; n++) {
-            newVertices[n] = (n < surf.nv) ? surf.vertices[n] : (new float[3]());
-        }
-        delete[] surf.vertices;
-        int newVertexIndex  = surf.nv;
-        surf.nv             = newNv;
-        surf.vertices       = newVertices;
-
-        // Allocate memory for new face list, and copy the previous faces
-        int     newNf       = surf.nf + missingVertCnt; // increased faces, one faces per vertex is added
-        int**   newFaces    = new int*[newNf];
-        for (int n = 0; n < newNf; n++) {
-            if (n < surf.nf) {
-                newFaces[n] = surf.faces[n];
-            } else {
-                newFaces[n]     = new int[3];
-                newFaces[n][0]  = INT_MAX;
-                newFaces[n][1]  = INT_MAX;
-                newFaces[n][2]  = INT_MAX;
-            }
-        }
-        delete[] surf.faces;
-        int newFaceIndex    = surf.nf;
-        surf.nf             = newNf;
-        surf.faces          = newFaces;
-
-        
-        for (int i = 0; i < missingVertCnt; ++i) {
-
-            // Find the longest edge
-            float maxLen = FLT_MIN;
-            int startIndex,endIndex,boundaryInd;
-            startIndex=endIndex=boundaryInd=0;
-            for (size_t j = 0; j < boundary.size(); j++) {
-                size_t nextIndex = (j + 1) % boundary.size();
-                double len = dist(surf.vertices[boundary[j]], surf.vertices[boundary[nextIndex]]);
-                if (len > maxLen) {
-                    startIndex  = boundary[j];
-                    endIndex    = boundary[nextIndex];
-                    boundaryInd = j;
-                    maxLen      = len;
-                }
-            }
-
-            // Calculate the midpoint
-            surf.vertices[newVertexIndex][0] = (surf.vertices[startIndex][0] + surf.vertices[endIndex][0])*0.5f;
-            surf.vertices[newVertexIndex][1] = (surf.vertices[startIndex][1] + surf.vertices[endIndex][1])*0.5f;
-            surf.vertices[newVertexIndex][2] = (surf.vertices[startIndex][2] + surf.vertices[endIndex][2])*0.5f;
-            // disp(MSG_DEBUG, "Inserted vertex: %d, between [%d - %d]", newNv-newVertexIndex,startIndex,endIndex);
-            
-            
-            // Split the face into two
-            
-            // Find the face containing the boundary edge
-            int faceIndex = -1;
-            for (int n = 0; n < surf.nf; n++) {
-                bool containsStart = ((surf.faces[n][0] == startIndex) || (surf.faces[n][1] == startIndex) || (surf.faces[n][2] == startIndex));
-                bool containsEnd   = ((surf.faces[n][0] == endIndex)   || (surf.faces[n][1] == endIndex)   || (surf.faces[n][2] == endIndex));
-                if (containsStart && containsEnd) {
-                    faceIndex = n;
-                    break;
-                }
-            }
-
-            if (faceIndex == -1) {
-
-                surf.faces[newFaceIndex][0] = startIndex;
-                surf.faces[newFaceIndex][1] = newVertexIndex;
-                surf.faces[newFaceIndex][2] = endIndex;
-                // disp(MSG_DEBUG, "Inserted face: %d", newNf-newFaceIndex);
-                // disp(MSG_ERROR, "Can't glue boundary. Boundary edge is non-manifold. Can't find face with edge [%d-%d]",startIndex,endIndex);
-                // return false;
-
-            } else {
-
-                int* originalFace = surf.faces[faceIndex];            
-
-                // Find the third vertex in the face that is not part of the edge
-                int thirdVertexIndex = -1;
-                for (int j = 0; j < 3; ++j) {
-                    if (originalFace[j] != startIndex && originalFace[j] != endIndex) {
-                        thirdVertexIndex = originalFace[j];
-                        break;
-                    }
-                }
-
-                // Create two new faces replacing the original
-                float faceDir[3], tmp1[3], tmp2[3], newFaceDir[3];
-                vec3sub(tmp1,surf.vertices[originalFace[1]],surf.vertices[originalFace[0]]);
-                vec3sub(tmp2,surf.vertices[originalFace[2]],surf.vertices[originalFace[0]]);
-                cross(faceDir,tmp1,tmp2);
-                            
-                vec3sub(tmp1, surf.vertices[newVertexIndex],surf.vertices[thirdVertexIndex]);
-                vec3sub(tmp2, surf.vertices[startIndex], surf.vertices[thirdVertexIndex]);
-                cross(newFaceDir,tmp1,tmp2);
-
-                if (dot(faceDir,newFaceDir) > 0) {
-                    originalFace[0] = thirdVertexIndex;
-                    originalFace[1] = newVertexIndex;
-                    originalFace[2] = startIndex;
-                } else {
-                    originalFace[0] = startIndex;
-                    originalFace[1] = newVertexIndex;
-                    originalFace[2] = thirdVertexIndex;
-                }
-
-
-                vec3sub(tmp1, surf.vertices[newVertexIndex], surf.vertices[thirdVertexIndex]);
-                vec3sub(tmp2, surf.vertices[endIndex], surf.vertices[thirdVertexIndex]);
-                cross(newFaceDir,tmp1,tmp2);
-
-                if (dot(faceDir,newFaceDir) > 0) {
-                    surf.faces[newFaceIndex][0] = thirdVertexIndex;
-                    surf.faces[newFaceIndex][1] = newVertexIndex;
-                    surf.faces[newFaceIndex][2] = endIndex;
-                } else {
-                    surf.faces[newFaceIndex][0] = endIndex;
-                    surf.faces[newFaceIndex][1] = newVertexIndex;
-                    surf.faces[newFaceIndex][2] = thirdVertexIndex;
-                }
-
-                // disp(MSG_DEBUG, "Inserted face: %d", newNf-newFaceIndex);
-            }
-
-            boundary.insert(boundary.begin()+boundaryInd+1,newVertexIndex);
-            // disp(MSG_DEBUG, "Boundary length: %d", int(boundary.size()));
-
-            newVertexIndex++;
-            newFaceIndex++;
-            
-        }
-
-        return true;
-
+    // Directed edges of the faces, to find on which side of a boundary edge its face is
+    auto getEdges = [](const Surface& surf)->std::set<std::pair<int,int>> {
+        std::set<std::pair<int,int>> edges;
+        for (int n = 0; n < surf.nf; n++)
+            for (int i = 0; i < 3; i++) edges.insert({surf.faces[n][i], surf.faces[n][(i+1)%3]});
+        return edges;
     };
+    const auto edges1 = getEdges(s1);
+    const auto edges2 = getEdges(s2);
 
+    std::vector<std::array<int,3>> bridge;
 
-    int newFacesToAddToMerge = 0;
+    for (const auto& bpair : b2b) {
 
-    for (auto bpair : b2b) {
+        auto b1 = s1.boundaries[bpair.first];
+        auto b2 = s2.boundaries[bpair.second];
 
-        
-        // Increase number of vertices in the smaller boundary
-        size_t targetSize = std::max(s1.boundaries[bpair.first].size(), s2.boundaries[bpair.second].size());
-        if (s1.boundaries[bpair.first].size() < targetSize) {
-            addNewBoundaryVertices(s1, s1.boundaries[bpair.first], targetSize);
-        } else if (s2.boundaries[bpair.second].size() < targetSize) {
-            addNewBoundaryVertices(s2, s2.boundaries[bpair.second], targetSize);
-        }
-        
-
-        // For each boundary vertex-pair we will add two new faces later into the merged surface
-        newFacesToAddToMerge += 2*targetSize;        
-
-        // disp(MSG_DEBUG,"New boundary vertices added");
-        
-        // Find closest boundary vertices
+        // Start from the closest vertices
         float minDist = FLT_MAX;
-        int   b1start = 0;
-        int   b2start = 0;
-
-        for (int i = 0; i < int(s1.boundaries[bpair.first].size()); i++) {
-            for (int j = 0; j < int(s2.boundaries[bpair.second].size()); j++) {
-                float d = dist(s1.vertices[s1.boundaries[bpair.first][i]],s2.vertices[s2.boundaries[bpair.second][j]]);
-                if (d < minDist) {
-                    minDist = d;
-                    b1start = i;
-                    b2start = j;
-                }
-            }    
-        }
-
-        // Rotate the boundary vertices so that the closest vertices are at the start
-        std::rotate(s1.boundaries[bpair.first].begin(),  s1.boundaries[bpair.first].begin()  + b1start, s1.boundaries[bpair.first].end());
-        std::rotate(s2.boundaries[bpair.second].begin(), s2.boundaries[bpair.second].begin() + b2start, s2.boundaries[bpair.second].end());
-
-        auto calculateBoundaryDistance = [&]()->float {
-            float totDist = 0.0f;
-            for (size_t i = 0; i < s1.boundaries[bpair.first].size() && i < s2.boundaries[bpair.second].size(); ++i) {
-                totDist += dist(s1.vertices[s1.boundaries[bpair.first][i]], s2.vertices[s2.boundaries[bpair.second][i]]);
+        size_t start1 = 0, start2 = 0;
+        for (size_t i = 0; i < b1.size(); i++) {
+            for (size_t j = 0; j < b2.size(); j++) {
+                float d = dist(s1.vertices[b1[i]],s2.vertices[b2[j]]);
+                if (d < minDist) {minDist = d; start1 = i; start2 = j;}
             }
-            return totDist;
-        };
-            
-        // Flip the direction of second boundary if needed
-        float origDist = calculateBoundaryDistance();
-
-        std::rotate (s2.boundaries[bpair.second].begin(), s2.boundaries[bpair.second].begin()+1, s2.boundaries[bpair.second].end());
-        std::reverse(s2.boundaries[bpair.second].begin(), s2.boundaries[bpair.second].end());
-
-        float flipDist = calculateBoundaryDistance();
-
-        if (origDist < flipDist) {
-            std::rotate (s2.boundaries[bpair.second].begin(), s2.boundaries[bpair.second].begin()+1, s2.boundaries[bpair.second].end());
-            std::reverse(s2.boundaries[bpair.second].begin(), s2.boundaries[bpair.second].end());
         }
+        std::rotate(b1.begin(), b1.begin() + start1, b1.end());
+        std::rotate(b2.begin(), b2.begin() + start2, b2.end());
+        b1.push_back(b1[0]);
+        b2.push_back(b2[0]);
 
-        // disp(MSG_DEBUG,"Aligned boundaries");
+        // Each step advances on one of the boundaries and adds a triangle. The path with the shortest total length of
+        // connections is found with dynamic programming, so different numbers of vertices don't skew the bridge.
+        const size_t n1 = b1.size(), n2 = b2.size();
+        auto findPath = [&](std::vector<bool>& advance1)->double {
+            advance1.assign(n1*n2, false);
+            std::vector<double> cost(n2);
+            for (size_t i = 0; i < n1; i++) {
+                for (size_t j = 0; j < n2; j++) {
+                    const double from1 = (i > 0) ? cost[j]   : DBL_MAX;
+                    const double from2 = (j > 0) ? cost[j-1] : DBL_MAX;
+                    advance1[i*n2+j]   = (i > 0) && (from1 <= from2);
+                    cost[j] = (((i == 0) && (j == 0)) ? 0.0 : std::min(from1,from2)) + dist(s1.vertices[b1[i]],s2.vertices[b2[j]]);
+                }
+            }
+            return cost.back();
+        };
+
+        // Flip the direction of the second boundary if that is shorter
+        std::vector<bool> path, flippedPath;
+        const double length = findPath(path);
+        std::reverse(b2.begin(), b2.end());
+        if (findPath(flippedPath) < length) path.swap(flippedPath);
+        else std::reverse(b2.begin(), b2.end());
+
+        // New faces use the boundary edges in the opposite direction, so that both faces have the same side outside
+        for (size_t i = n1-1, j = n2-1; (i > 0) || (j > 0); ) {
+            const int v1 = b1[i], v2 = b2[j];
+            if (path[i*n2+j]) {
+                const int prev = b1[--i];
+                if (edges1.count({prev,v1})) bridge.push_back({v1, prev, v2+s1.nv});
+                else                         bridge.push_back({prev, v1, v2+s1.nv});
+            } else {
+                const int prev = b2[--j];
+                if (edges2.count({prev,v2})) bridge.push_back({v2+s1.nv, prev+s1.nv, v1});
+                else                         bridge.push_back({prev+s1.nv, v2+s1.nv, v1});
+            }
+        }
 
     }
 
     // Glue the two boundaries
-    Surface out = surfMerge(s1,s2);
-    // disp(MSG_DEBUG,"Surfaces merged");
-
-    
-    // Allocate memory for new face list, and copy the previous faces
-    int     lastFaceInd = out.nf;
-    int     newNf       = out.nf + newFacesToAddToMerge; // increased faces, one faces per vertex is added
-    int**   newFaces    = new int*[newNf];
-    for (int n = 0; n < newNf; n++) {
-        newFaces[n] = (n < out.nf) ? out.faces[n] : (new int[3]);
-    }
+    Surface out    = surfMerge(s1,s2);
+    int** newFaces = new int*[out.nf + bridge.size()];
+    std::copy(out.faces, out.faces + out.nf, newFaces);
+    for (const auto& f : bridge) newFaces[out.nf++] = new int[3]{f[0],f[1],f[2]};
     delete[] out.faces;
-    out.nf    = newNf;
     out.faces = newFaces;
-
-    
-
-    for (auto bpair : b2b) {        
-
-        for (size_t i = 0; i < s1.boundaries[bpair.first].size(); i++) {
-            
-            size_t currentIndex = i;
-            size_t nextIndex    = (i + 1) % s1.boundaries[bpair.first].size(); // Wrap around to the start
-
-            // Indices of vertices in s1 and s2
-            int v1_s1 = s1.boundaries[bpair.first][currentIndex];
-            int v2_s1 = s1.boundaries[bpair.first][nextIndex];
-            int v1_s2 = s2.boundaries[bpair.second][currentIndex];
-            int v2_s2 = s2.boundaries[bpair.second][nextIndex];
-
-            // Find the direction of the boundary edge in its face. The new face must use the opposite direction,
-            // so that both faces have the same side outside.
-            bool edgeOrder = false;
-            for (int n = 0; n < s1.nf; ++n) {
-                auto& face = s1.faces[n];
-                if      ( ((face[0] == v1_s1) && (face[1] == v2_s1)) || ((face[1] == v1_s1) && (face[2] == v2_s1)) || ((face[2] == v1_s1) && (face[0] == v2_s1)) ) {edgeOrder = true;  break;}
-                else if ( ((face[1] == v1_s1) && (face[0] == v2_s1)) || ((face[2] == v1_s1) && (face[1] == v2_s1)) || ((face[0] == v1_s1) && (face[2] == v2_s1)) ) {edgeOrder = false; break;}
-            }
-
-            out.faces[lastFaceInd][0] = edgeOrder ? v2_s1 : v1_s1;
-            out.faces[lastFaceInd][1] = edgeOrder ? v1_s1 : v2_s1;
-            out.faces[lastFaceInd][2] = v2_s2 + s1.nv;
-            lastFaceInd++;
-
-            edgeOrder = false;
-            for (int n = 0; n < s2.nf; ++n) {
-                auto& face = s2.faces[n];
-                if      ( ((face[0] == v1_s2) && (face[1] == v2_s2)) || ((face[1] == v1_s2) && (face[2] == v2_s2)) || ((face[2] == v1_s2) && (face[0] == v2_s2)) ) {edgeOrder = true;  break;}
-                else if ( ((face[1] == v1_s2) && (face[0] == v2_s2)) || ((face[2] == v1_s2) && (face[1] == v2_s2)) || ((face[0] == v1_s2) && (face[2] == v2_s2)) ) {edgeOrder = false; break;}
-            }
-
-            out.faces[lastFaceInd][0] = v1_s1;
-            out.faces[lastFaceInd][1] = edgeOrder ? (v2_s2+s1.nv) : (v1_s2+s1.nv);
-            out.faces[lastFaceInd][2] = edgeOrder ? (v1_s2+s1.nv) : (v2_s2+s1.nv);
-            lastFaceInd++;
-
-            
-        }
-
-    }
-    
-    
 
     disp(MSG_DEBUG,"Done surfGlueBoundaries");
     return out;

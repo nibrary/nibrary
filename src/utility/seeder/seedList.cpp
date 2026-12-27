@@ -4,16 +4,12 @@ using namespace NIBR;
 
 SeederOutputState SeedList::getSeed(float* p, int) {
 
-    SeederOutputState state = checkSeedingLimits();
+    const long n = takeSeed();
+    if (n < 0) return SEED_REACHED_MAX_COUNT;
 
-    if (state!=SEED_OK)
-        return state;
-
-    p[0] = seed_coordinates->at(curSeed)[0];
-    p[1] = seed_coordinates->at(curSeed)[1];
-    p[2] = seed_coordinates->at(curSeed)[2];
-    
-    curSeed++;
+    p[0] = seed_coordinates->at(n)[0];
+    p[1] = seed_coordinates->at(n)[1];
+    p[2] = seed_coordinates->at(n)[2];
 
     return SEED_OK;
 
@@ -21,22 +17,18 @@ SeederOutputState SeedList::getSeed(float* p, int) {
 
 SeederOutputState SeedList::getSeed(float* p, float* dir, int) {
 
-    SeederOutputState state = checkSeedingLimits();
-
-    if (state!=SEED_OK)
-        return state;
+    const long n = takeSeed();
+    if (n < 0) return SEED_REACHED_MAX_COUNT;
     
-    p[0]    = seed_coordinates->at(curSeed)[0];
-    p[1]    = seed_coordinates->at(curSeed)[1];
-    p[2]    = seed_coordinates->at(curSeed)[2];
+    p[0]    = seed_coordinates->at(n)[0];
+    p[1]    = seed_coordinates->at(n)[1];
+    p[2]    = seed_coordinates->at(n)[2];
 
     if (!seed_directions->empty()) {
-        dir[0]  = seed_directions->at(curSeed)[0];
-        dir[1]  = seed_directions->at(curSeed)[1];
-        dir[2]  = seed_directions->at(curSeed)[2];
+        dir[0]  = seed_directions->at(n)[0];
+        dir[1]  = seed_directions->at(n)[1];
+        dir[2]  = seed_directions->at(n)[2];
     }
-
-    curSeed++;
 
     return SEED_OK;
 }

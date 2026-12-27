@@ -44,7 +44,7 @@ namespace NIBR
         bool writeGroups();
 
         std::string                                      filename_;
-        std::string                                      dtype_            = "float16";
+        std::string                                      dtype_            = "float32";     // float16 can move the points by more than 0.05 mm, e.g. out of the regions where they end
         trx::TrxStream                                   stream_;
         bool                                             is_open_          = false;
         bool                                             has_reference_    = false;

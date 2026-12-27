@@ -19,6 +19,12 @@ public:
     int   getCoeffCount() {return coeffCount;}
     float toSF(float *sh, float *dir);
 
+    int          getOrder()               const {return order;}
+    bool         hasOddCoeffs()           const {return !noOddCoeffs;}
+    size_t       getNumberOfPhiSamples()  const {return numberOfSamples_phi;}
+    size_t       getNumberOfThetaSamples()const {return numberOfSamples_theta;}
+    const float* getThetaComponents()     const {return precomputedThetaComponent;}
+
 private:
 
     void  clean();

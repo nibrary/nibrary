@@ -46,13 +46,6 @@ namespace NIBR
 
         disp(MSG_DEBUG,"faceGridder()");
 
-        float t[3][3];
-        int   hullMin[3];
-        int   hullMax[3];
-        int   voxelInds[3];
-        float min;
-        float max;
-
         if (grid!=NULL) {
             grid->resize(img->imgDims[0]);
             for (int i = 0; i < img->imgDims[0]; i++) {
@@ -67,58 +60,53 @@ namespace NIBR
         if (surf->normalsOfFaces==NULL) surf->calcNormalsOfFaces();
         if (surf->triangleEdge1 ==NULL) surf->calcTriangleVectors();
 
-        for (int n=0; n<surf->nf; n++) {
-        
-            img->to_ijk(surf->vertices[surf->faces[n][0]],t[0]);
-            img->to_ijk(surf->vertices[surf->faces[n][1]],t[1]);
-            img->to_ijk(surf->vertices[surf->faces[n][2]],t[2]);
-            
-            for (int k=0; k<3; k++) {
+        // Voxels of the faces are found in parallel, but they are written in the order of the faces
+        struct Hit {int64_t ijk[3]; int face;};
+        const int chunkSize = 4096;
+        std::vector<std::vector<Hit>> hits((surf->nf + chunkSize - 1) / chunkSize);
 
-                min =  INFINITY;
-                max = -INFINITY;
+        auto findVoxels = [&](const NIBR::MT::TASK& task)->void {
 
-                for (int i=0; i<3; i++) {
+            const int beg = int(task.no)*chunkSize;
+            const int end = std::min(beg + chunkSize, surf->nf);
 
-                    if (t[i][k]<min) {
-                        min         = t[i][k];
-                        hullMin[k]  = std::round(min) - 1;
-                    }
+            for (int n=beg; n<end; n++) {
 
-                    if (t[i][k]>max) {
-                        max         = t[i][k];
-                        hullMax[k]  = std::round(max) + 1;
-                    }
+                float t[3][3];
+                int   hullMin[3];
+                int   hullMax[3];
+                int   voxelInds[3];
 
+                for (int i=0; i<3; i++) img->to_ijk(surf->vertices[surf->faces[n][i]],t[i]);
+
+                for (int k=0; k<3; k++) {
+                    hullMin[k] = std::round(std::min({t[0][k],t[1][k],t[2][k]})) - 1;
+                    hullMax[k] = std::round(std::max({t[0][k],t[1][k],t[2][k]})) + 1;
                 }
 
+                for (int i=hullMin[0]; i<=hullMax[0]; i++)
+                    for (int j=hullMin[1]; j<=hullMax[1]; j++)
+                        for (int k=hullMin[2]; k<=hullMax[2]; k++) {
+                            voxelInds[0] = i;
+                            voxelInds[1] = j;
+                            voxelInds[2] = k;
+                            if ( img->isInside(voxelInds) && triangleLargerVoxelIntersection(voxelInds, t[0], t[1], t[2]) )
+                                hits[task.no].push_back({{i,j,k},n});
+                        }
             }
 
-            for (int i=hullMin[0]; i<=hullMax[0]; i++)
-                for (int j=hullMin[1]; j<=hullMax[1]; j++)
-                    for (int k=hullMin[2]; k<=hullMax[2]; k++) {
-                        
-                        voxelInds[0] = i;
-                        voxelInds[1] = j;
-                        voxelInds[2] = k;
-                            
-                        if ( img->isInside(voxelInds) && triangleLargerVoxelIntersection(voxelInds, t[0], t[1], t[2]) ) {
+        };
+        NIBR::MT::MTRUN(hits.size(), findVoxels);
 
-                            if (grid!=NULL) {
-                                (*grid)[voxelInds[0]][voxelInds[1]][voxelInds[2]].push_back(n);
-                            }
-                            
-                            int64_t ind = img->sub2ind(i,j,k);
-                            if (markFaceInd) {
-                                if (img->data[ind]<(n+1)) 
-                                    img->data[ind] = n + 1; // So that the value is not mixed with OUTSIDE
-                            } else {
-                                img->data[ind] = 1;
-                            }
+        for (auto& chunk : hits) {
+            for (const Hit& hit : chunk) {
+                if (grid!=NULL) (*grid)[hit.ijk[0]][hit.ijk[1]][hit.ijk[2]].push_back(hit.face);
 
-                        }
-
-                    }
+                const int64_t ind = img->sub2ind(hit.ijk[0],hit.ijk[1],hit.ijk[2]);
+                if (!markFaceInd)                       img->data[ind] = 1;
+                else if (img->data[ind]<(hit.face+1))   img->data[ind] = hit.face + 1; // So that the value is not mixed with OUTSIDE
+            }
+            std::vector<Hit>().swap(chunk);
         }
 
         disp(MSG_DEBUG,"Done faceGridder()");

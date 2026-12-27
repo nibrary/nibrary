@@ -1,6 +1,7 @@
 #include "config.h"
 #include "multithreader.h"
 #include "verbose.h"
+#include <igl/default_num_threads.h>
 #include <string>
 
 #include <geogram/basic/common.h>
@@ -41,6 +42,9 @@ void NIBR::INITIALIZE()
         INITTIME = std::chrono::steady_clock::now();
 
         NIBR::MT::MTINIT();
+
+        // Threads of libigl make fast_winding_number slower
+        igl::default_num_threads(1);
 
         // Initialize geogram 
         disableTerminalOutput();
@@ -97,5 +101,5 @@ void NIBR::TOC()
 void NIBR::TOC(MESSAGE msg) 
 {
 	TOCTIME = MSECRUNTIME();
-    disp(msg,"Elapsed time: %.3f sec (%s, line: %d)", float(TOCTIME-TICTIME)/1000, msg.fileName.c_str(),msg.lineNo);
+    disp(msg,"Elapsed time: %.3f sec (%s, line: %d)", float(TOCTIME-TICTIME)/1000, msg.fileName,msg.lineNo);
 }

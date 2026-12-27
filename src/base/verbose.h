@@ -56,16 +56,17 @@ namespace NIBR
         msg_debug           = 5
     } MESSAGE_TYPE;
 
+    // Names are not copied, because messages are created even when they are not displayed
     struct MESSAGE {
         MESSAGE_TYPE    type;
-        std::string     fileName;
-        std::string     funcName;
+        const char*     fileName;
+        const char*     funcName;
         int             lineNo;
 
         MESSAGE(
             MESSAGE_TYPE _type,
-            std::string  _fileName,
-            std::string  _funcName,
+            const char*  _fileName,
+            const char*  _funcName,
             int          _lineNo)
         {
             type        = _type;
@@ -87,14 +88,14 @@ namespace NIBR
 
     struct PROGRESS_MESSAGE {
         PROGRESS_MESSAGE_TYPE   type;
-        std::string             fileName;
-        std::string             funcName;
+        const char*             fileName;
+        const char*             funcName;
         int                     lineNo;
 
         PROGRESS_MESSAGE(
             PROGRESS_MESSAGE_TYPE   _type,
-            std::string             _fileName,
-            std::string             _funcName,
+            const char*             _fileName,
+            const char*             _funcName,
             int                     _lineNo)
         {
             type        = _type;

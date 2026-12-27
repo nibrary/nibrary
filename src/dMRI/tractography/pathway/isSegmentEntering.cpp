@@ -5,7 +5,7 @@ using namespace NIBR;
 
 // If a segment is entering a pathway rule, this function returns true
 // crossDist shows the fraction of segment length to enter the pathway rule
-std::tuple<bool,float> NIBR::Pathway::isSegmentEntering(const LineSegment& segment, int ruleNo) {
+std::tuple<bool,float> NIBR::Pathway::isSegmentEntering(const LineSegment& segment, int ruleNo, Surface::LastPoint* lastPoint) {
 
     // crossDist is always between [0,segment.len].
     float crossDist = segment.len;
@@ -134,7 +134,7 @@ std::tuple<bool,float> NIBR::Pathway::isSegmentEntering(const LineSegment& segme
             // disp(MSG_DEBUG, "beg: [%.8f , %.8f , %.8f]", segment.beg[0],segment.beg[1],segment.beg[2]) ;
             // disp(MSG_DEBUG, "end: [%.8f , %.8f , %.8f]", segment.end[0],segment.end[1],segment.end[2]);
 
-            auto [isBegInside,isEndInside,distance,intersectingFaceInd,towardsOutside,boundaryTransitionDist] = surf[ruleNo]->intersectSegment(&segment);
+            auto [isBegInside,isEndInside,distance,intersectingFaceInd,towardsOutside,sheetTransitionDist] = surf[ruleNo]->intersectSegment(&segment, lastPoint);
 
             // Segment beginning is inside
             if (isBegInside) {
@@ -143,20 +143,26 @@ std::tuple<bool,float> NIBR::Pathway::isSegmentEntering(const LineSegment& segme
                 return std::make_tuple(true,crossDist);
             }
             // Segment beginning is outside
+
+            if (surf[ruleNo]->canCheckSide()) {
+                const double sideChange = surf[ruleNo]->findSideChange(&segment, true, isEndInside, distance);
+                if (!std::isnan(sideChange))  return std::make_tuple(true,std::clamp(float(sideChange),0.0f,segment.len));
+                if (isEndInside == true) return std::make_tuple(true,segment.len);
+                return std::make_tuple(false,NAN);
+            }
             
+            if (surf[ruleNo]->hasSheet()) {
+                if (isnan(sheetTransitionDist)) return std::make_tuple(false,NAN);
+                crossDist = std::clamp(float(sheetTransitionDist),0.0f,segment.len);
+                disp(MSG_DEBUG, "Entered rule (out->in) %d sheet.", ruleNo);
+                return std::make_tuple(true,crossDist);
+            }
+
             // If there is intersection and segment enters inside
             if (!isnan(distance) && !towardsOutside) {
                 crossDist = distance;
                 crossDist = std::clamp(crossDist,0.0f,segment.len);
                 disp(MSG_DEBUG, "Entered rule (out->in) %d at face %d with %.4f / %.4f at intersection.", ruleNo, intersectingFaceInd, float(distance), segment.len);
-                return std::make_tuple(true,crossDist);
-            }
-
-            // Segment transitions inside the boundary without intersection
-            if (!isnan(boundaryTransitionDist)) {
-                crossDist = boundaryTransitionDist;
-                crossDist = std::clamp(crossDist,0.0f,segment.len);
-                disp(MSG_DEBUG, "Entered rule (out->in) %d boundary without intersection.", ruleNo);
                 return std::make_tuple(true,crossDist);
             }
 

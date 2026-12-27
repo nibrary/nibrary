@@ -18,5 +18,12 @@ namespace NIBR
 
     void tractogram2surfaceMapper(NIBR::TractogramReader* tractogram, NIBR::Surface* surf, std::vector<std::vector<streamline2faceMap>>& mapping, bool mapOnce);
 
+    // Values of the faces as [dimension][face], using the output of tractogram2surfaceMapper with mapOnce = true. Empty if the feature is unknown.
+    //   streamlineCount
+    //   streamlineDensity     streamlines per mm2
+    //   contactAngle          mean angle in degrees: 90 is straight through the face, and 0 is for faces without streamlines
+    //   contactDirection      x, y and z components, scaled so that the largest value on the surface is 1
+    std::vector<std::vector<float>> getFaceFeature(NIBR::Surface* surf, const std::vector<std::vector<streamline2faceMap>>& mapping, const std::string& feature);
+
 }
 

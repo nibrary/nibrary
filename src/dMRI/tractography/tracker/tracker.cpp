@@ -10,6 +10,7 @@ namespace NIBR {
         int             nThreads;
         int             runTimeLimit;
         int             idleTimeLimit;
+        bool            useCuda{false};
         Seed            seed;
         bool            saveSeedIndex;
         Pathway         pw;
